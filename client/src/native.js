@@ -1,0 +1,42 @@
+// Bits that differ between the web app and the Android app (Capacitor).
+import { Capacitor } from '@capacitor/core';
+
+export const isNative = Capacitor.isNativePlatform();
+const SERVER_KEY = 'natter.server';
+
+// The web app talks to the server it was loaded from. The Android app is
+// bundled, so it asks once for the server address.
+export const getServer = () => (isNative ? (localStorage.getItem(SERVER_KEY) || '') : '');
+export const setServer = (url) => localStorage.setItem(SERVER_KEY, url.replace(/\/+$/, ''));
+export const abs = (url) => (url && url.startsWith('/') ? getServer() + url : url);
+
+export async function checkServer(url) {
+  const clean = url.trim().replace(/\/+$/, '');
+  const withScheme = /^https?:\/\//.test(clean) ? clean : `https://${clean}`;
+  const res = await fetch(`${withScheme}/api/health`).catch(() => null);
+  if (!res?.ok) throw new Error(`Couldn't reach a Natter server at ${withScheme}`);
+  return withScheme;
+}
+
+// Push notifications so calls ring and messages arrive while the app is closed.
+export async function setupPush(registerToken) {
+  if (!isNative) return;
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+    await PushNotifications.createChannel({
+      id: 'calls', name: 'Incoming calls', description: 'Rings when someone calls you',
+      importance: 5, visibility: 1, sound: 'ringtone.wav', vibration: true, lights: true,
+    });
+    await PushNotifications.createChannel({ id: 'messages', name: 'Messages', importance: 4, visibility: 0, vibration: true });
+    let perm = await PushNotifications.checkPermissions();
+    if (perm.receive !== 'granted') perm = await PushNotifications.requestPermissions();
+    if (perm.receive !== 'granted') return;
+    PushNotifications.addListener('registration', ({ value }) => registerToken(value));
+    PushNotifications.addListener('registrationError', (e) => console.warn('push registration failed', e));
+    await PushNotifications.register();
+  } catch (e) {
+    // Built without Firebase (google-services.json): the app works, but
+    // calls only ring while it is open.
+    console.warn('push unavailable', e);
+  }
+}

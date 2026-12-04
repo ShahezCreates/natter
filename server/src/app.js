@@ -9,6 +9,7 @@ import { config } from './config.js';
 import { db, chatIdFor, rowToMessage, rowToUser } from './db.js';
 import { normalizePhone, sendOtp, checkOtp } from './otp.js';
 import { iceServersFor } from './turn.js';
+import { saveToken } from './push.js';
 
 export const uploadDir = path.join(config.dataDir, 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -147,6 +148,14 @@ export function createApp({ isOnline = () => false } = {}) {
     });
   });
   app.use('/uploads', express.static(uploadDir, { maxAge: '30d', immutable: true }));
+
+  // ---- Push notifications (Android app) ----
+  app.post('/api/push/register', auth, (req, res) => {
+    const token = String(req.body?.token || '');
+    if (!token) return res.status(400).json({ error: 'No token' });
+    saveToken(req.userId, token, String(req.body?.platform || 'android'));
+    res.json({ ok: true });
+  });
 
   // ---- Calls: STUN/TURN servers for WebRTC ----
   app.get('/api/ice', auth, (req, res) => res.json({ iceServers: iceServersFor(req.userId) }));

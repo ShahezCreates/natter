@@ -1,3 +1,5 @@
+import { abs } from './native.js';
+
 // Original sticker packs drawn as SVG, so they ship with the app and cost nothing to send:
 // a sticker message only carries its pack and id.
 const face = (color, eyes, mouth, extra = '') => `
@@ -61,7 +63,7 @@ export const stickerPacks = [
 ].map((p) => ({ ...p, items: Object.fromEntries(Object.entries(p.items).map(([k, v]) => [k, toUri(v)])) }));
 
 export function stickerSrc(meta) {
-  if (meta?.url) return meta.url; // custom sticker made from the sender's own image
+  if (meta?.url) return abs(meta.url); // custom sticker made from the sender's own image
   return stickerPacks.find((p) => p.id === meta?.pack)?.items[meta?.id] || null;
 }
 

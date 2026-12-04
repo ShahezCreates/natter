@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, setToken } from './api.js';
 import { unlockAudio } from './sounds.js';
+import { isNative, getServer } from './native.js';
 
 const COUNTRIES = [
   ['+1', 'US/CA'], ['+44', 'UK'], ['+91', 'IN'], ['+92', 'PK'], ['+971', 'AE'], ['+966', 'SA'], ['+880', 'BD'],
@@ -80,6 +81,11 @@ export default function Login({ existing, onDone }) {
           </form>
         )}
         {error && <p className="error">{error}</p>}
+        {isNative && step === 'phone' && (
+          <button type="button" className="link" onClick={() => { localStorage.removeItem('natter.server'); location.reload(); }}>
+            Server: {getServer().replace(/^https?:\/\//, '')} · change
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, Fragment } from 'react';
 import { useStore, openChat, sendMessage, sendTyping, deleteMessage, previewOf } from './store.js';
+import { abs } from './native.js';
 import { VoiceRecorder, VoicePlayer } from './Voice.jsx';
 import { uploadFile } from './api.js';
 import { calls } from './calls.js';
@@ -145,12 +146,12 @@ function Message({ m, mine, onCallBack, selected, onSelect, onReply, peerName })
     <>
     <div className={`msg ${mine ? 'mine' : ''} ${m.type} ${selected ? 'selected' : ''}`} onClick={(e) => { if (!e.target.closest('a,video,audio,button,.voice')) onSelect(); }}>
       {quote}
-      {m.type === 'voice' && <VoicePlayer src={meta.url} seconds={meta.duration} />}
-      {m.type === 'image' && <a href={meta.url} target="_blank" rel="noreferrer"><img className="media" src={meta.url} alt={meta.name} loading="lazy" /></a>}
-      {m.type === 'video' && <video className="media" src={meta.url} controls preload="metadata" />}
-      {m.type === 'audio' && <audio src={meta.url} controls preload="metadata" />}
+      {m.type === 'voice' && <VoicePlayer src={abs(meta.url)} seconds={meta.duration} />}
+      {m.type === 'image' && <a href={abs(meta.url)} target="_blank" rel="noreferrer"><img className="media" src={abs(meta.url)} alt={meta.name} loading="lazy" /></a>}
+      {m.type === 'video' && <video className="media" src={abs(meta.url)} controls preload="metadata" />}
+      {m.type === 'audio' && <audio src={abs(meta.url)} controls preload="metadata" />}
       {m.type === 'file' && (
-        <a className="file-card" href={meta.url} download={meta.name} target="_blank" rel="noreferrer">
+        <a className="file-card" href={abs(meta.url)} download={meta.name} target="_blank" rel="noreferrer">
           <FileIcon size={30} />
           <span><b>{meta.name}</b><small>{fileSize(meta.size)}</small></span>
           <Download size={20} />
@@ -212,7 +213,7 @@ function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId }) {
             {panel === 'mine' && (
               <>
                 <button className="add-sticker" onClick={() => stickerInput.current.click()} title="Make a sticker from an image"><Plus /></button>
-                {mine.map((url) => <button key={url} onClick={() => sendSticker({ url })}><img src={url} alt="" /></button>)}
+                {mine.map((url) => <button key={url} onClick={() => sendSticker({ url })}><img src={abs(url)} alt="" /></button>)}
               </>
             )}
           </div>

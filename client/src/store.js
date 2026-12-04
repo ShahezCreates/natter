@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
 import { api, getToken } from './api.js';
 import { notify } from './notify.js';
+import { getServer, setupPush } from './native.js';
 
 const listeners = new Set();
 let state = {
@@ -58,7 +59,7 @@ export async function connect(me) {
     online: Object.fromEntries(chats.map((c) => [c.user.id, c.user.online])),
   });
 
-  socket = io({ auth: { token: getToken() }, transports: ['websocket', 'polling'] });
+  socket = io(getServer() || undefined, { auth: { token: getToken() }, transports: ['websocket', 'polling'] });
   socket.on('connect', () => set({ connected: true }));
   socket.on('disconnect', () => set({ connected: false }));
   socket.on('connect_error', (e) => { if (e.message === 'unauthorized') logout(); });
@@ -103,6 +104,7 @@ export async function connect(me) {
     set((s) => ({ typing: { ...s.typing, [from]: Date.now() } }));
     setTimeout(() => set((s) => ({ typing: { ...s.typing } })), 3100);
   });
+  setupPush((token) => api('/api/push/register', { method: 'POST', body: { token, platform: 'android' } }).catch(() => {}));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.activeChat) markRead(state.activeChat);
   });
@@ -110,7 +112,9 @@ export async function connect(me) {
 }
 
 export function logout() {
+  const server = localStorage.getItem('natter.server');
   localStorage.clear();
+  if (server) localStorage.setItem('natter.server', server);
   location.reload();
 }
 

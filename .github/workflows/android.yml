@@ -1,0 +1,66 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build web app and copy it into Android
+        working-directory: client
+        run: |
+          npm ci
+          npx vite build
+          npx cap sync android
+
+      # Optional: add the Firebase config as a repository secret named
+      # GOOGLE_SERVICES_JSON so calls ring while the app is closed.
+      - name: Add Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        if: env.GOOGLE_SERVICES_JSON != ''
+        run: echo "$GOOGLE_SERVICES_JSON" > client/android/app/google-services.json
+
+      - name: Build APK
+        working-directory: client/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../../natter.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: natter-android
+          path: natter.apk
+
+      - name: Publish to the "android-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --yes --cleanup-tag || true
+          gh release create android-latest natter.apk \
+            --title "Natter for Android (build ${{ github.run_number }})" \
+            --notes "Download natter.apk on your phone and open it to install. Built from ${{ github.sha }}."

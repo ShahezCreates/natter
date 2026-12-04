@@ -3,6 +3,8 @@ import { Server } from 'socket.io';
 import { config } from './config.js';
 import { db, chatIdFor, rowToMessage, rowToUser } from './db.js';
 import { verifyToken } from './app.js';
+import { pushTo } from './push.js';
+import { previewOf } from './preview.js';
 
 const MESSAGE_TYPES = new Set(['text', 'sticker', 'image', 'video', 'audio', 'voice', 'file']);
 const PREVIEW = { sticker: 'Sticker', image: 'Photo', video: 'Video', audio: 'Audio', voice: 'Voice message', file: 'File' };
@@ -29,6 +31,10 @@ export function createRealtime(httpServer) {
       msg.created_at, msg.delivered_at, msg.read_at);
     const out = rowToMessage(msg);
     io.to(room(to)).to(room(from)).emit('message:new', out);
+    if (!isOnline(to) && type !== 'call') {
+      const sender = getUser(from);
+      pushTo(to, { title: sender?.name || sender?.phone || 'New message', body: previewOf(out), channel: 'messages', tag: `chat-${from}`, data: { kind: 'message', from } });
+    }
     return out;
   }
 
@@ -68,6 +74,11 @@ export function createRealtime(httpServer) {
     const payload = { callId: call.id, reason, endedBy };
     io.to(room(call.callerId)).to(room(call.calleeId)).emit('call:ended', payload);
     const duration = wasActive ? Math.round((Date.now() - call.answeredAt) / 1000) : 0;
+    if (!wasActive && reason !== 'declined') {
+      // Replaces the ringing notification on the callee's phone.
+      const caller = getUser(call.callerId);
+      pushTo(call.calleeId, { title: caller?.name || caller?.phone, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, channel: 'messages', tag: `call-${call.id}`, data: { kind: 'missed', from: call.callerId } });
+    }
     saveMessage({
       from: call.callerId, to: call.calleeId, type: 'call', body: '',
       meta: { media: call.media, status: wasActive ? 'completed' : reason === 'declined' ? 'declined' : 'missed', duration },
@@ -166,6 +177,13 @@ export function createRealtime(httpServer) {
       call.timer = setTimeout(() => endCall(call, 'no-answer'), config.ringTimeoutMs);
       ack({ callId: call.id, peer: getUser(to) });
       ringCallee(call);
+      // Ring the callee's phone even if the app is closed. Opening it reconnects
+      // and the server re-sends the ringing call.
+      const caller = getUser(me);
+      pushTo(to, {
+        title: caller?.name || caller?.phone, body: `Incoming ${call.media === 'video' ? 'video' : 'voice'} call · tap to answer`,
+        channel: 'calls', tag: `call-${call.id}`, ttlSeconds: Math.ceil(config.ringTimeoutMs / 1000), data: { kind: 'call', callId: call.id, from: me },
+      });
     });
 
     socket.on('call:accept', ({ callId } = {}, ack = () => {}) => {

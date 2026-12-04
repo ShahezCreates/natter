@@ -1,5 +1,7 @@
+import { isNative } from './native.js';
 let swReg = null;
 export async function setupNotifications() {
+  if (isNative) return; // Android uses push notifications instead
   if ('serviceWorker' in navigator) swReg = await navigator.serviceWorker.register('/sw.js').catch(() => null);
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
 }

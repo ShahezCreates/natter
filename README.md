@@ -44,6 +44,33 @@ npm run dev:client   # web app on :5173 with hot reload, proxies to :4000
 npm test             # server tests: login, chat, receipts, call waiting
 ```
 
+## Android app
+
+`client/android` is the Android app (Capacitor). It bundles the same web app and adds native
+permissions, an app icon, and push notifications so **calls ring and messages arrive while the
+app is closed**.
+
+**Getting the APK:** every push to `main` builds it on GitHub (Actions → *Android APK*) and
+publishes it as the `android-latest` release. Open the release on your phone, download
+`natter.apk`, and allow installing from your browser when Android asks. Each new build installs
+over the old one.
+
+On first launch the app asks for your server address, such as the `https://…trycloudflare.com`
+link or your own domain.
+
+**Ringing while the app is closed** needs a free Firebase project:
+1. In the [Firebase console](https://console.firebase.google.com), create a project and add an
+   Android app with package name `app.natter.chat`. Download `google-services.json`.
+2. In this GitHub repo: Settings → Secrets and variables → Actions → new secret
+   `GOOGLE_SERVICES_JSON`, and paste the file's contents. The next build includes it.
+3. In Firebase: Project settings → Service accounts → *Generate new private key*. Give that JSON
+   to the server as `FIREBASE_SERVICE_ACCOUNT` (the JSON itself or a path to the file).
+
+Without Firebase the app still works, but calls only ring while it is open.
+
+Build locally instead: install Android Studio, then `cd client && npm run android:sync` and open
+`client/android` in Android Studio (Node 24 is needed for the Capacitor CLI).
+
 ## Going live
 
 `deploy/docker-compose.yml` runs everything on one Linux server: the app, automatic HTTPS (Caddy)
@@ -94,7 +121,7 @@ file includes coturn; set `TURN_SECRET` and open UDP 3478 and 49160-49200.
 
 ### Not in this first version (next steps)
 
-* Native Android/iOS apps (React Native) with push notifications, so calls ring when the app is closed.
-  The web app can only ring while it is open in a tab or installed and running.
+* iPhone app (needs a Mac and an Apple developer account), and a full-screen native call screen
+  on Android (today an incoming call shows as a ringing notification that opens the app).
 * Group chats and group calls, message editing, end-to-end encrypted messages,
   contact sync from the phone's address book, file storage on S3.

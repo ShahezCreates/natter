@@ -1,3 +1,5 @@
+import { getServer } from './native.js';
+
 const TOKEN_KEY = 'natter.token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
@@ -7,7 +9,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   if (body) headers['content-type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: form || (body ? JSON.stringify(body) : undefined) });
+  const res = await fetch(getServer() + path, { method, headers, body: form || (body ? JSON.stringify(body) : undefined) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data;
@@ -17,7 +19,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
 export function uploadFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
+    xhr.open('POST', getServer() + '/api/upload');
     xhr.setRequestHeader('authorization', `Bearer ${getToken()}`);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
