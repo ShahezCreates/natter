@@ -9,7 +9,15 @@ export const config = {
   dataDir: env.DATA_DIR || new URL('../data/', import.meta.url).pathname,
   // When no SMS provider is configured, OTP codes are logged to the console
   // and returned to the client so you can test without paying for SMS.
-  devOtp: env.DEV_OTP === 'true' || !env.TWILIO_VERIFY_SERVICE_SID,
+  devOtp: env.DEV_OTP === 'true' || (!env.TWILIO_VERIFY_SERVICE_SID && !env.SMS_GATEWAY_USER),
+  // Free option: "SMS Gateway for Android" (sms-gate.app) sends the codes from
+  // your own Android phone and SIM plan.
+  smsGateway: {
+    url: env.SMS_GATEWAY_URL || 'https://api.sms-gate.app/3rdparty/v1/messages',
+    user: env.SMS_GATEWAY_USER,
+    pass: env.SMS_GATEWAY_PASS,
+  },
+  appName: env.APP_NAME || 'Natter',
   twilio: {
     accountSid: env.TWILIO_ACCOUNT_SID,
     authToken: env.TWILIO_AUTH_TOKEN,

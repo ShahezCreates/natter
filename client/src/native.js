@@ -6,7 +6,9 @@ const SERVER_KEY = 'natter.server';
 
 // The web app talks to the server it was loaded from. The Android app is
 // bundled, so it asks once for the server address.
-export const getServer = () => (isNative ? (localStorage.getItem(SERVER_KEY) || '') : '');
+// A build can preset the address (VITE_DEFAULT_SERVER), so users never have to type it.
+const DEFAULT_SERVER = (import.meta.env.VITE_DEFAULT_SERVER || '').replace(/\/+$/, '');
+export const getServer = () => (isNative ? (localStorage.getItem(SERVER_KEY) || DEFAULT_SERVER) : '');
 export const setServer = (url) => localStorage.setItem(SERVER_KEY, url.replace(/\/+$/, ''));
 export const abs = (url) => (url && url.startsWith('/') ? getServer() + url : url);
 

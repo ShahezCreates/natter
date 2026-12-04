@@ -71,14 +71,23 @@ Without Firebase the app still works, but calls only ring while it is open.
 Build locally instead: install Android Studio, then `cd client && npm run android:sync` and open
 `client/android` in Android Studio (Node 24 is needed for the Capacitor CLI).
 
-## Going live
+## Free hosting (no card)
+
+See **[FREE-HOSTING.md](FREE-HOSTING.md)**: Render runs the app, Supabase keeps the database and
+files, Open Relay helps calls connect, and your own Android phone sends the SMS codes.
+
+## Going live on your own server
 
 `deploy/docker-compose.yml` runs everything on one Linux server: the app, automatic HTTPS (Caddy)
 and a TURN relay (coturn). See the comments at the top of that file.
 
-**SMS codes:** create a [Twilio Verify](https://www.twilio.com/docs/verify) service and set
-`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_VERIFY_SERVICE_SID`. Test mode turns off
-automatically. (Other providers like MessageBird, Vonage or Firebase Auth can be swapped in
+**SMS codes:** either the free [SMS Gateway for Android](https://sms-gate.app) app on your own phone
+(`SMS_GATEWAY_USER`, `SMS_GATEWAY_PASS`), or a paid [Twilio Verify](https://www.twilio.com/docs/verify)
+service (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`). Test mode turns off
+automatically when either is set.
+
+**Database and files:** SQLite and local disk by default. Set `DATABASE_URL` for Postgres and
+`SUPABASE_URL` + `SUPABASE_SERVICE_KEY` to keep files in Supabase Storage. (Other providers like MessageBird, Vonage or Firebase Auth can be swapped in
 `server/src/otp.js`.)
 
 **TURN server:** needed for good call reliability. Without it, calls connect directly between

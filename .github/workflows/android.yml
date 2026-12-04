@@ -29,6 +29,9 @@ jobs:
       # downloads any missing platform version itself.
       - name: Build web app and copy it into Android
         working-directory: client
+        env:
+          # Repository variable with the live server address, e.g. https://natter-xxxx.onrender.com
+          VITE_DEFAULT_SERVER: ${{ vars.NATTER_SERVER }}
         run: |
           npm ci
           npx vite build

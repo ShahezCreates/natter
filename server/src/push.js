@@ -5,13 +5,6 @@ import fs from 'node:fs';
 import jwt from 'jsonwebtoken';
 import { db } from './db.js';
 
-db.exec(`CREATE TABLE IF NOT EXISTS push_tokens (
-  token TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
-  platform TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
-)`);
-
 let account = null;
 try {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -38,15 +31,14 @@ async function accessToken() {
   return cached.token;
 }
 
-export function saveToken(userId, token, platform = 'android') {
-  db.prepare('INSERT OR REPLACE INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?)')
-    .run(String(token).slice(0, 4096), userId, platform, Date.now());
+export async function saveToken(userId, token, platform = 'android') {
+  await db.run('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at', String(token).slice(0, 4096), userId, platform, Date.now());
 }
 
 // notification: { title, body, channel, tag, ttlSeconds }
 export async function pushTo(userId, { title, body, channel = 'messages', tag, ttlSeconds = 3600, data = {} }) {
   if (!account) return;
-  const tokens = db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(userId).map((r) => r.token);
+  const tokens = (await db.all('SELECT token FROM push_tokens WHERE user_id = ?', userId)).map((r) => r.token);
   if (!tokens.length) return;
   try {
     const auth = await accessToken();
@@ -70,7 +62,7 @@ export async function pushTo(userId, { title, body, channel = 'messages', tag, t
       });
       if (res.status === 404 || res.status === 400) {
         const err = await res.json().catch(() => ({}));
-        if (/UNREGISTERED|INVALID_ARGUMENT/.test(JSON.stringify(err))) db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token);
+        if (/UNREGISTERED|INVALID_ARGUMENT/.test(JSON.stringify(err))) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
       }
     }));
   } catch (e) {

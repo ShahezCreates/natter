@@ -1,0 +1,40 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# Free plan, no card needed. Values marked "sync: false" are asked for during setup.
+services:
+  - type: web
+    name: natter
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm run setup && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: JWT_SECRET
+        generateValue: true
+      # Free Postgres from Supabase (use the "Session pooler" connection string)
+      - key: DATABASE_URL
+        sync: false
+      # Free file storage from Supabase (Project Settings → API)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: MAX_UPLOAD_MB
+        value: "50"
+      # Free TURN relay for calls (Open Relay by Metered, no sign-up)
+      - key: TURN_URLS
+        value: turn:staticauth.openrelay.metered.ca:80,turn:staticauth.openrelay.metered.ca:80?transport=tcp,turn:staticauth.openrelay.metered.ca:443,turns:staticauth.openrelay.metered.ca:443?transport=tcp
+      - key: TURN_SECRET
+        value: openrelayprojectsecret
+      # Login codes by SMS from your own Android phone (sms-gate.app). Leave empty for test mode.
+      - key: SMS_GATEWAY_USER
+        sync: false
+      - key: SMS_GATEWAY_PASS
+        sync: false
+      # Push notifications for the Android app (Firebase service account JSON). Optional.
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
