@@ -1,0 +1,352 @@
+// Call engine: WebRTC peer connections, signaling over Socket.IO, hold and
+// call waiting. Several calls can exist at once: one active, others on hold
+// or ringing as "call waiting".
+import { useSyncExternalStore } from 'react';
+import { api } from './api.js';
+import { playLoop, stopLoop, playEndTone } from './sounds.js';
+import { notify } from './notify.js';
+
+const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 };
+const VIDEO = (facingMode = 'user') => ({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode });
+const MAX_VIDEO_BITRATE = 2_500_000;
+
+// Opus tuning for clearer voice that survives packet loss.
+function tuneSdp(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000/i);
+  if (!m) return sdp;
+  const pt = m[1];
+  const extra = 'useinbandfec=1;usedtx=0;maxaveragebitrate=64000;maxplaybackrate=48000';
+  return sdp.replace(new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`), (line, params) => {
+    const kept = params.split(';').filter((p) => !/^(useinbandfec|usedtx|maxaveragebitrate|maxplaybackrate)=/.test(p));
+    return `a=fmtp:${pt} ${[...kept, extra].join(';')}`;
+  });
+}
+
+class CallManager {
+  calls = new Map();
+  focusId = null;
+  version = 0;
+  listeners = new Set();
+  iceServers = null;
+
+  init(socket) {
+    this.socket = socket;
+    socket.on('call:incoming', (c) => this.onIncoming(c));
+    socket.on('call:ringing', ({ callId }) => this.update(callId, { status: 'ringing' }));
+    socket.on('call:accepted', ({ callId }) => this.onAccepted(callId));
+    socket.on('call:taken', ({ callId }) => this.cleanup(callId, 'answered elsewhere', true));
+    socket.on('call:ended', ({ callId, reason }) => this.cleanup(callId, reason));
+    socket.on('call:signal', ({ callId, data }) => this.onSignal(callId, data));
+    socket.on('call:hold', ({ callId, held }) => this.update(callId, { heldByPeer: held }));
+    socket.io.on('reconnect', () => {
+      const ids = [...this.calls.keys()];
+      if (ids.length) socket.emit('call:rejoin', { callIds: ids });
+    });
+    setInterval(() => this.pollStats(), 2000);
+  }
+
+  // ----- store plumbing -----
+  subscribe = (l) => (this.listeners.add(l), () => this.listeners.delete(l));
+  getVersion = () => this.version;
+  changed() { this.version++; this.syncSounds(); this.listeners.forEach((l) => l()); }
+  update(callId, patch) { const c = this.calls.get(callId); if (c) { Object.assign(c, patch); this.changed(); } }
+  get list() { return [...this.calls.values()]; }
+  get focused() { return this.calls.get(this.focusId) || null; }
+  get connectedCall() { return this.list.find((c) => ['connecting', 'active'].includes(c.status) && !c.heldByMe) || null; }
+
+  syncSounds() {
+    const calls = this.list;
+    const inCall = calls.some((c) => ['connecting', 'active'].includes(c.status));
+    const incoming = calls.some((c) => c.status === 'incoming');
+    const outgoingRinging = calls.some((c) => c.direction === 'outgoing' && c.status === 'ringing');
+    if (incoming) playLoop(inCall ? 'waiting' : 'ringtone');
+    else if (outgoingRinging) playLoop('ringback');
+    else stopLoop();
+  }
+
+  async getIce() {
+    if (!this.iceServers || Date.now() - this.iceFetched > 3600_000) {
+      this.iceServers = (await api('/api/ice')).iceServers;
+      this.iceFetched = Date.now();
+    }
+    return this.iceServers;
+  }
+
+  async getMedia(media) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: media === 'video' ? VIDEO() : false });
+    } catch (e) {
+      if (media === 'video') {
+        // No camera, or camera refused: fall back to voice only.
+        return navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: false });
+      }
+      throw e;
+    }
+  }
+
+  // ----- outgoing -----
+  async start(peer, media) {
+    const localStream = await this.getMedia(media);
+    const current = this.connectedCall;
+    if (current) this.setHold(current.callId, true);
+    const res = await new Promise((r) => this.socket.timeout(10000).emit('call:invite', { to: peer.id, media }, (err, x) => r(err ? { error: 'Network error' } : x)));
+    if (res.error) {
+      localStream.getTracks().forEach((t) => t.stop());
+      throw new Error(res.error);
+    }
+    this.calls.set(res.callId, this.newCall({ callId: res.callId, peer: res.peer || peer, media, direction: 'outgoing', status: 'calling', localStream }));
+    this.focusId = res.callId;
+    this.changed();
+  }
+
+  newCall(c) {
+    return { muted: false, cameraOff: false, heldByMe: false, heldByPeer: false, remoteStream: new MediaStream(), facing: 'user',
+      pendingCandidates: [], quality: null, answeredAt: null, pc: null, ...c };
+  }
+
+  async onAccepted(callId) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    this.update(callId, { status: 'connecting', answeredAt: Date.now() });
+    const pc = await this.createPc(call);
+    const offer = await pc.createOffer();
+    offer.sdp = tuneSdp(offer.sdp);
+    await pc.setLocalDescription(offer);
+    this.signal(callId, { description: pc.localDescription });
+  }
+
+  // ----- incoming -----
+  onIncoming(c) {
+    if (this.calls.has(c.callId)) return;
+    this.calls.set(c.callId, this.newCall({ ...c, status: 'incoming' }));
+    if (!this.focused) this.focusId = c.callId;
+    this.changed();
+    const kind = c.media === 'video' ? 'video' : 'voice';
+    notify(`${c.peer?.name || c.peer?.phone}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true });
+  }
+
+  // mode: 'hold' (hold current call and answer) | 'end' (end current call and answer)
+  async accept(callId, { mode = 'hold', video = true } = {}) {
+    const call = this.calls.get(callId);
+    if (!call || call.status !== 'incoming') return;
+    for (const other of this.list) {
+      if (other.callId === callId || other.status === 'incoming') continue;
+      if (mode === 'end') this.end(other.callId);
+      else if (!other.heldByMe) this.setHold(other.callId, true);
+    }
+    this.update(callId, { status: 'connecting' });
+    let localStream;
+    try {
+      localStream = await this.getMedia(call.media === 'video' && video ? 'video' : 'audio');
+    } catch {
+      this.decline(callId);
+      alert('Natter needs microphone access to answer calls.');
+      return;
+    }
+    const res = await new Promise((r) => this.socket.timeout(10000).emit('call:accept', { callId }, (err, x) => r(err ? { error: 'Network error' } : x)));
+    if (res.error) {
+      localStream.getTracks().forEach((t) => t.stop());
+      return this.cleanup(callId, res.error);
+    }
+    Object.assign(call, { localStream, answeredAt: Date.now() });
+    this.focusId = callId;
+    await this.createPc(call);
+    this.changed();
+    for (const d of (call.queued || []).splice(0)) await this.onSignal(callId, d);
+  }
+
+  decline(callId) {
+    this.socket.emit('call:decline', { callId });
+    this.cleanup(callId, 'declined', true);
+  }
+
+  end(callId) {
+    this.socket.emit('call:end', { callId });
+    this.cleanup(callId, 'hangup');
+  }
+
+  // ----- WebRTC -----
+  async createPc(call) {
+    const pc = new RTCPeerConnection({ iceServers: await this.getIce(), bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 });
+    call.pc = pc;
+    for (const track of call.localStream.getTracks()) {
+      const sender = pc.addTrack(track, call.localStream);
+      if (track.kind === 'video') track.contentHint = 'motion';
+      if (track.kind === 'audio') track.contentHint = 'speech';
+      void sender;
+    }
+    pc.ontrack = (e) => {
+      if (!call.remoteStream.getTracks().includes(e.track)) call.remoteStream.addTrack(e.track);
+      call.remoteStream = new MediaStream(call.remoteStream.getTracks()); // new object so React re-binds
+      this.changed();
+    };
+    pc.onicecandidate = (e) => e.candidate && this.signal(call.callId, { candidate: e.candidate });
+    pc.onconnectionstatechange = () => {
+      const s = pc.connectionState;
+      if (s === 'connected') {
+        this.update(call.callId, { status: 'active', reconnecting: false });
+        this.tuneSenders(pc);
+      } else if (s === 'disconnected') {
+        this.update(call.callId, { reconnecting: true });
+        clearTimeout(call.restartTimer);
+        call.restartTimer = setTimeout(() => pc.connectionState !== 'connected' && this.restartIce(call), 2500);
+      } else if (s === 'failed') {
+        this.update(call.callId, { reconnecting: true });
+        this.restartIce(call);
+      }
+    };
+    return pc;
+  }
+
+  tuneSenders(pc) {
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind !== 'video') continue;
+      const params = sender.getParameters();
+      if (!params.encodings?.length) params.encodings = [{}];
+      params.encodings[0].maxBitrate = MAX_VIDEO_BITRATE;
+      params.encodings[0].maxFramerate = 30;
+      params.degradationPreference = 'balanced';
+      sender.setParameters(params).catch(() => {});
+    }
+  }
+
+  // The caller always makes offers, including ICE restarts after a network change.
+  async restartIce(call) {
+    const pc = call.pc;
+    if (!pc || pc.signalingState === 'closed') return;
+    if (call.direction !== 'outgoing') return; // the caller drives restarts
+    try {
+      const offer = await pc.createOffer({ iceRestart: true });
+      offer.sdp = tuneSdp(offer.sdp);
+      await pc.setLocalDescription(offer);
+      this.signal(call.callId, { description: pc.localDescription });
+    } catch (e) { console.warn('ICE restart failed', e); }
+  }
+
+  signal(callId, data) {
+    this.socket.emit('call:signal', { callId, data: JSON.parse(JSON.stringify(data)) });
+  }
+
+  async onSignal(callId, data) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    if (!call.pc) { (call.queued ||= []).push(data); return; } // accept() is still setting up
+    const pc = call.pc;
+    try {
+      if (data.description) {
+        await pc.setRemoteDescription(data.description);
+        if (data.description.type === 'offer') {
+          const answer = await pc.createAnswer();
+          answer.sdp = tuneSdp(answer.sdp);
+          await pc.setLocalDescription(answer);
+          this.signal(callId, { description: pc.localDescription });
+        }
+        for (const c of call.pendingCandidates.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+      } else if (data.candidate) {
+        if (pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => {});
+        else call.pendingCandidates.push(data.candidate);
+      }
+    } catch (e) { console.warn('signal error', e); }
+  }
+
+  async pollStats() {
+    for (const call of this.list) {
+      if (!call.pc || call.status !== 'active') continue;
+      try {
+        const stats = await call.pc.getStats();
+        let rtt = null, lost = 0, received = 0, relay = false;
+        stats.forEach((r) => {
+          if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
+            rtt = r.currentRoundTripTime;
+            const local = stats.get(r.localCandidateId);
+            relay = local?.candidateType === 'relay';
+          }
+          if (r.type === 'inbound-rtp') { lost += r.packetsLost || 0; received += r.packetsReceived || 0; }
+        });
+        const prev = call.lastStats || { lost: 0, received: 0 };
+        const dLost = lost - prev.lost, dRecv = received - prev.received;
+        const loss = dLost + dRecv > 0 ? dLost / (dLost + dRecv) : 0;
+        call.lastStats = { lost, received };
+        const quality = (rtt ?? 0) > 0.4 || loss > 0.08 ? 'poor' : (rtt ?? 0) > 0.2 || loss > 0.03 ? 'fair' : 'good';
+        if (quality !== call.quality || relay !== call.relay) this.update(call.callId, { quality, relay });
+      } catch { /* ignore */ }
+    }
+  }
+
+  // ----- in-call controls -----
+  setHold(callId, held) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    call.heldByMe = held;
+    call.localStream?.getTracks().forEach((t) => (t.enabled = !held && !(t.kind === 'audio' ? call.muted : call.cameraOff)));
+    this.socket.emit('call:hold', { callId, held });
+    this.changed();
+  }
+
+  // Bring a held call back and put whichever call was live on hold.
+  swapTo(callId) {
+    for (const c of this.list) if (c.callId !== callId && !c.heldByMe && c.status !== 'incoming') this.setHold(c.callId, true);
+    this.setHold(callId, false);
+    this.focusId = callId;
+    this.changed();
+  }
+
+  focus(callId) { this.focusId = callId; this.changed(); }
+
+  toggleMute(callId) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    call.muted = !call.muted;
+    call.localStream?.getAudioTracks().forEach((t) => (t.enabled = !call.muted && !call.heldByMe));
+    this.changed();
+  }
+
+  toggleCamera(callId) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    call.cameraOff = !call.cameraOff;
+    call.localStream?.getVideoTracks().forEach((t) => (t.enabled = !call.cameraOff && !call.heldByMe));
+    this.changed();
+  }
+
+  async flipCamera(callId) {
+    const call = this.calls.get(callId);
+    const old = call?.localStream?.getVideoTracks()[0];
+    if (!old) return;
+    const facing = call.facing === 'user' ? 'environment' : 'user';
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: VIDEO(facing) });
+      const track = s.getVideoTracks()[0];
+      track.contentHint = 'motion';
+      await call.pc?.getSenders().find((x) => x.track?.kind === 'video')?.replaceTrack(track);
+      call.localStream.removeTrack(old);
+      old.stop();
+      call.localStream.addTrack(track);
+      call.localStream = new MediaStream(call.localStream.getTracks());
+      call.facing = facing;
+      this.changed();
+    } catch (e) { console.warn('camera switch failed', e); }
+  }
+
+  cleanup(callId, reason, silent = false) {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    clearTimeout(call.restartTimer);
+    call.pc?.close();
+    call.localStream?.getTracks().forEach((t) => t.stop());
+    this.calls.delete(callId);
+    if (!silent && call.status !== 'incoming') playEndTone();
+    if (this.focusId === callId) {
+      const next = this.list.find((c) => c.status !== 'incoming') || this.list[0];
+      this.focusId = next?.callId || null;
+    }
+    this.lastEnded = { peer: call.peer, reason, at: Date.now() };
+    this.changed();
+  }
+}
+
+export const calls = new CallManager();
+export function useCalls() {
+  useSyncExternalStore(calls.subscribe, calls.getVersion);
+  return calls;
+}

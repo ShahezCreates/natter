@@ -1,0 +1,39 @@
+# Production setup on one Linux server with a public IP and a domain name.
+#   1. Point DOMAIN (e.g. chat.example.com) and TURN_DOMAIN (e.g. turn.example.com) at the server.
+#   2. cp .env.example .env and fill it in.
+#   3. docker compose up -d --build
+# Open ports: 80, 443 (web), 3478 udp+tcp (TURN), 49160-49200 udp (TURN relay).
+services:
+  app:
+    build: ..
+    env_file: .env
+    environment:
+      TURN_URLS: turn:${TURN_DOMAIN}:3478?transport=udp,turn:${TURN_DOMAIN}:3478?transport=tcp
+      STUN_URLS: stun:${TURN_DOMAIN}:3478
+    volumes: [natter-data:/data]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:4000
+    volumes: [caddy-data:/data]
+    restart: unless-stopped
+
+  coturn:
+    image: coturn/coturn:4.6
+    network_mode: host
+    command: >
+      -n --log-file=stdout
+      --listening-port=3478
+      --min-port=49160 --max-port=49200
+      --use-auth-secret --static-auth-secret=${TURN_SECRET}
+      --realm=${TURN_DOMAIN} --fingerprint
+      --external-ip=${PUBLIC_IP}
+      --no-cli --no-multicast-peers
+      --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 --denied-peer-ip=192.168.0.0-192.168.255.255
+    restart: unless-stopped
+
+volumes:
+  natter-data:
+  caddy-data:

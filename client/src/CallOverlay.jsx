@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from 'react';
+import { useCalls } from './calls.js';
+import Avatar from './Avatar.jsx';
+import { displayName, duration } from './util.js';
+import { Phone, Video, VideoOff, Mic, MicOff, Hangup, Flip, Swap, Pause } from './Icons.jsx';
+
+function Media({ stream, muted, mirror, className, kind = 'video' }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream || null;
+  }, [stream]);
+  useEffect(() => { if (ref.current) ref.current.muted = !!muted; }, [muted]);
+  const Tag = kind;
+  return <Tag ref={ref} autoPlay playsInline muted={muted} className={`${className || ''} ${mirror ? 'mirror' : ''}`} />;
+}
+
+function useTick() {
+  const [, set] = useState(0);
+  useEffect(() => { const id = setInterval(() => set((x) => x + 1), 1000); return () => clearInterval(id); }, []);
+}
+
+function statusText(c) {
+  if (c.heldByMe) return 'On hold';
+  if (c.heldByPeer) return `${displayName(c.peer)} put you on hold`;
+  if (c.reconnecting) return 'Reconnecting…';
+  switch (c.status) {
+    case 'calling': return 'Calling…';
+    case 'ringing': return 'Ringing…';
+    case 'connecting': return 'Connecting…';
+    case 'active': return duration((Date.now() - c.answeredAt) / 1000);
+    default: return '';
+  }
+}
+
+export default function CallOverlay() {
+  const calls = useCalls();
+  const [minimized, setMinimized] = useState(false);
+  useTick();
+  const list = calls.list;
+  if (!list.length) return null;
+
+  const ongoing = list.filter((c) => c.status !== 'incoming');
+  const incoming = list.filter((c) => c.status === 'incoming');
+  const focused = calls.focused?.status !== 'incoming' ? calls.focused : ongoing[0] || null;
+
+  // Remote audio for every connected call; a held call is muted locally.
+  const audio = list.filter((c) => c.pc).map((c) => <Media key={c.callId} kind="audio" stream={c.remoteStream} muted={c.heldByMe} />);
+
+  // A fresh incoming call with nothing else going on: full-screen ringing.
+  if (!ongoing.length) {
+    const c = incoming[0];
+    return (
+      <div className="call-screen incoming">
+        {audio}
+        <div className="call-peer">
+          <Avatar user={c.peer} size={120} />
+          <h2>{displayName(c.peer)}</h2>
+          <p>{c.media === 'video' ? 'Incoming video call' : 'Incoming voice call'}</p>
+        </div>
+        <div className="call-actions">
+          <button className="round red" onClick={() => calls.decline(c.callId)} title="Decline"><Hangup size={28} /></button>
+          {c.media === 'video' && <button className="round green" onClick={() => calls.accept(c.callId, { video: false })} title="Answer with voice only"><Phone size={28} /></button>}
+          <button className="round green pulse" onClick={() => calls.accept(c.callId)} title="Answer">{c.media === 'video' ? <Video size={28} /> : <Phone size={28} />}</button>
+        </div>
+      </div>
+    );
+  }
+
+  const c = focused;
+  const remoteVideo = c.remoteStream?.getVideoTracks().some((t) => t.readyState === 'live');
+  const localVideo = c.localStream?.getVideoTracks().length > 0;
+  const others = ongoing.filter((x) => x.callId !== c.callId);
+
+  const waitingBanners = incoming.map((w) => (
+    <div className="waiting" key={w.callId}>
+      <Avatar user={w.peer} size={36} />
+      <div className="info"><b>{displayName(w.peer)}</b><small>Call waiting · {w.media === 'video' ? 'video' : 'voice'}</small></div>
+      <button className="pill red" onClick={() => calls.decline(w.callId)}>Decline</button>
+      <button className="pill" onClick={() => calls.accept(w.callId, { mode: 'end' })}>End &amp; answer</button>
+      <button className="pill green" onClick={() => calls.accept(w.callId, { mode: 'hold' })}>Hold &amp; answer</button>
+    </div>
+  ));
+
+  if (minimized) {
+    return (
+      <div className="call-mini" onClick={() => setMinimized(false)}>
+        {audio}
+        <span className={`dot ${c.quality || ''}`} />
+        <b>{displayName(c.peer)}</b> <span>{statusText(c)}</span>
+        {incoming.length > 0 && <span className="mini-waiting">· {displayName(incoming[0].peer)} is calling</span>}
+        <span className="mini-hint">Tap to return to call</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`call-screen ${c.media === 'video' ? 'video' : 'voice'}`}>
+      {audio}
+      {remoteVideo && !c.heldByMe ? (
+        <Media className="remote-video" stream={c.remoteStream} muted />
+      ) : (
+        <div className="call-peer">
+          <Avatar user={c.peer} size={120} />
+          <h2>{displayName(c.peer)}</h2>
+        </div>
+      )}
+      <div className="call-top">
+        <button className="link light" onClick={() => setMinimized(true)}>‹ Back to chats</button>
+        <div className="call-status">
+          {remoteVideo && <b>{displayName(c.peer)} · </b>}
+          {statusText(c)}
+          {c.status === 'active' && c.quality && <span className={`quality ${c.quality}`} title={c.relay ? 'Connected through relay server' : 'Direct connection'}>{c.quality === 'good' ? 'HD' : c.quality === 'fair' ? 'Weak network' : 'Poor network'}</span>}
+        </div>
+      </div>
+      {localVideo && !c.cameraOff && <Media className="local-video" stream={c.localStream} muted mirror={c.facing === 'user'} />}
+
+      <div className="call-stack">
+        {waitingBanners}
+        {others.map((o) => (
+          <div className="held" key={o.callId}>
+            <Pause size={16} />
+            <span className="info"><b>{displayName(o.peer)}</b> · {statusText(o)}</span>
+            <button className="pill" onClick={() => calls.swapTo(o.callId)}><Swap size={16} /> Swap</button>
+            <button className="pill red" onClick={() => calls.end(o.callId)}>End</button>
+          </div>
+        ))}
+      </div>
+
+      <div className="call-actions">
+        {c.heldByMe ? (
+          <button className="round green" onClick={() => calls.swapTo(c.callId)} title="Resume"><Phone size={26} /></button>
+        ) : (
+          <>
+            <button className={`round ${c.muted ? 'on' : ''}`} onClick={() => calls.toggleMute(c.callId)} title={c.muted ? 'Unmute' : 'Mute'}>{c.muted ? <MicOff /> : <Mic />}</button>
+            {localVideo && <button className={`round ${c.cameraOff ? 'on' : ''}`} onClick={() => calls.toggleCamera(c.callId)} title="Camera">{c.cameraOff ? <VideoOff /> : <Video />}</button>}
+            {localVideo && <button className="round" onClick={() => calls.flipCamera(c.callId)} title="Switch camera"><Flip /></button>}
+          </>
+        )}
+        <button className="round red" onClick={() => calls.end(c.callId)} title="End call"><Hangup size={28} /></button>
+      </div>
+    </div>
+  );
+}
