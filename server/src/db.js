@@ -67,13 +67,29 @@ async function postgresBackend(url) {
     connectionString: url, max: 5,
     ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false },
   });
-  await pool.query(SCHEMA);
+  // Keep Natter's tables in their own schema, so it can share a database
+  // (e.g. an existing Supabase project) without touching other tables.
+  const schema = (process.env.DB_SCHEMA || 'natter').replace(/[^a-z0-9_]/gi, '');
+  async function query(sql, params) {
+    const client = await pool.connect();
+    try {
+      if (!client.natterReady) {
+        await client.query(`SET search_path TO "${schema}"`);
+        client.natterReady = true;
+      }
+      return await client.query(sql, params);
+    } finally {
+      client.release();
+    }
+  }
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`);
+  await query(SCHEMA);
   const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
   return {
     kind: 'postgres',
-    get: async (sql, ...p) => (await pool.query(conv(sql), p)).rows[0],
-    all: async (sql, ...p) => (await pool.query(conv(sql), p)).rows,
-    run: async (sql, ...p) => { await pool.query(conv(sql), p); },
+    get: async (sql, ...p) => (await query(conv(sql), p)).rows[0],
+    all: async (sql, ...p) => (await query(conv(sql), p)).rows,
+    run: async (sql, ...p) => { await query(conv(sql), p); },
   };
 }
 

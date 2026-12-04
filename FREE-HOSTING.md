@@ -22,6 +22,9 @@ app moves to a regular server with `deploy/docker-compose.yml`.
 1. Go to [supabase.com](https://supabase.com) → **Start your project** → sign in with GitHub.
 2. **New project**. Name it `natter`, set a database password and **write it down**, and pick the
    region closest to you. Wait about 2 minutes while it's created.
+   **Already at the free limit of 2 projects?** Just open one of your existing projects instead.
+   Natter keeps its tables in a separate `natter` schema and its files in a separate `natter`
+   bucket, so it never touches that project's own data.
 3. Click **Connect** at the top. Under **Session pooler**, copy the connection string, which looks
    like `postgresql://postgres.xxxx:[YOUR-PASSWORD]@aws-0-….pooler.supabase.com:5432/postgres`.
    Replace `[YOUR-PASSWORD]` with your password. This is your **DATABASE_URL**.
