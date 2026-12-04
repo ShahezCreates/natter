@@ -31,7 +31,7 @@ jobs:
         working-directory: client
         env:
           # Repository variable with the live server address, e.g. https://natter-xxxx.onrender.com
-          VITE_DEFAULT_SERVER: ${{ vars.NATTER_SERVER }}
+          VITE_DEFAULT_SERVER: ${{ vars.NATTER_SERVER || 'https://natter-ak2w.onrender.com' }}
         run: |
           npm ci
           npx vite build

@@ -72,7 +72,7 @@ about a minute. To stop that:
 
 ## 5. Android app pointing at your server
 
-Tell Claude your `onrender.com` link, or set it yourself: in GitHub open the `natter` repo →
+The workflow defaults to `https://natter-ak2w.onrender.com`. To change it: in GitHub open the `natter` repo →
 **Settings → Secrets and variables → Actions → Variables** → **New repository variable**, name
 `NATTER_SERVER`, value `https://natter-….onrender.com`. Then run **Actions → Android APK → Run
 workflow**. The new APK opens straight to the login screen.
