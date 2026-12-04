@@ -16,10 +16,10 @@ export async function api(path, { method = 'GET', body, form } = {}) {
 }
 
 // Upload with progress (fetch has no upload progress).
-export function uploadFile(file, onProgress) {
+export function uploadFile(file, to, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', getServer() + '/api/upload');
+    xhr.open('POST', getServer() + '/api/relay');
     xhr.setRequestHeader('authorization', `Bearer ${getToken()}`);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
@@ -28,6 +28,7 @@ export function uploadFile(file, onProgress) {
     };
     xhr.onerror = () => reject(new Error('Upload failed'));
     const form = new FormData();
+    form.append('to', to);
     form.append('file', file);
     xhr.send(form);
   });

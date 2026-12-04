@@ -1,5 +1,3 @@
-import { abs } from './native.js';
-
 // Original sticker packs drawn as SVG, so they ship with the app and cost nothing to send:
 // a sticker message only carries its pack and id.
 const face = (color, eyes, mouth, extra = '') => `
@@ -63,12 +61,29 @@ export const stickerPacks = [
 ].map((p) => ({ ...p, items: Object.fromEntries(Object.entries(p.items).map(([k, v]) => [k, toUri(v)])) }));
 
 export function stickerSrc(meta) {
-  if (meta?.url) return abs(meta.url); // custom sticker made from the sender's own image
+  if (meta?.dataUrl) return meta.dataUrl; // custom sticker made from the sender's own image
   return stickerPacks.find((p) => p.id === meta?.pack)?.items[meta?.id] || null;
 }
 
 const CUSTOM_KEY = 'natter.customStickers';
 export const customStickers = () => JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]');
+// Shrink a photo into a small sticker image that travels inside the message.
+export function stickerFromImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 256;
+      const scale = Math.min(size / img.width, size / img.height, 1);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/webp', 0.85));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
 export const addCustomSticker = (url) => localStorage.setItem(CUSTOM_KEY, JSON.stringify([url, ...customStickers().filter((u) => u !== url)].slice(0, 60)));
 
 export const emojis = '😀 😂 🥹 😊 😍 🥰 😘 😎 🤔 😅 😭 😡 😴 🤯 🥳 👍 👎 👏 🙏 💪 👋 🤝 ❤️ 💔 🔥 ✨ 🎉 💯 ✅ ❌ 👀 🙌 🤣 😇 🤗 😬 🙄 😢 🤩 😋 🍕 ☕ 🎂 🌹 ⚽ 🎵 📞 🌙'.split(' ');

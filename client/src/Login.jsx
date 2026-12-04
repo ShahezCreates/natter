@@ -3,23 +3,21 @@ import { api, setToken } from './api.js';
 import { unlockAudio } from './sounds.js';
 import { isNative, getServer } from './native.js';
 
-const COUNTRIES = [
-  ['+1', 'US/CA'], ['+44', 'UK'], ['+91', 'IN'], ['+92', 'PK'], ['+971', 'AE'], ['+966', 'SA'], ['+880', 'BD'],
-  ['+61', 'AU'], ['+49', 'DE'], ['+33', 'FR'], ['+34', 'ES'], ['+39', 'IT'], ['+55', 'BR'], ['+52', 'MX'],
-  ['+234', 'NG'], ['+254', 'KE'], ['+27', 'ZA'], ['+20', 'EG'], ['+90', 'TR'], ['+62', 'ID'], ['+63', 'PH'], ['+65', 'SG'],
+const STORY = [
+  { emoji: '👋', title: 'Just your number', text: 'No passwords, no codes. Type your mobile number and you are in.' },
+  { emoji: '🔒', title: 'Chats stay on your phone', text: 'Messages, photos and files are saved only on your device. Our server just passes them along.' },
+  { emoji: '🎉', title: 'Say it your way', text: 'Stickers, voice notes, photos, videos and any file.' },
+  { emoji: '📞', title: 'Calls that never say busy', text: 'Crystal clear HD voice and video, with call waiting.' },
 ];
 
 export default function Login({ existing, onDone }) {
   const [step, setStep] = useState(existing ? 'name' : 'phone');
-  const [cc, setCc] = useState('+1');
   const [number, setNumber] = useState('');
-  const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState('');
   const [name, setName] = useState('');
-  const [user, setUser] = useState(existing);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const phone = cc + number.replace(/\D/g, '').replace(/^0+/, '');
+  const digits = number.replace(/\D/g, '').slice(-10);
+  const valid = /^[6-9]\d{9}$/.test(digits);
 
   const run = (fn) => async (e) => {
     e.preventDefault();
@@ -28,56 +26,49 @@ export default function Login({ existing, onDone }) {
     try { await fn(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
-  const requestCode = run(async () => {
-    const res = await api('/api/auth/request-otp', { method: 'POST', body: { phone } });
-    setDevCode(res.devCode || '');
-    setStep('code');
-  });
-  const verify = run(async () => {
-    const res = await api('/api/auth/verify-otp', { method: 'POST', body: { phone, code } });
+  const login = run(async () => {
+    const res = await api('/api/auth/login', { method: 'POST', body: { phone: `+91${digits}` } });
     setToken(res.token);
-    setUser(res.user);
     if (res.user.name) return onDone(res.user);
     setStep('name');
   });
   const saveName = run(async () => {
-    const updated = await api('/api/me', { method: 'PATCH', body: { name } });
-    onDone(updated);
+    onDone(await api('/api/me', { method: 'PATCH', body: { name } }));
   });
 
   return (
     <div className="login">
+      <div className="blobs" aria-hidden="true"><i /><i /><i /></div>
       <div className="login-card">
-        <img src="/icon.svg" alt="" width="64" height="64" />
+        <img className="login-logo" src="/icon.svg" alt="" width="64" height="64" />
         <h1>Natter</h1>
         {step === 'phone' && (
-          <form onSubmit={requestCode}>
-            <p>Enter your phone number. We'll send you a code to sign in.</p>
-            <div className="phone-row">
-              <select value={cc} onChange={(e) => setCc(e.target.value)} aria-label="Country code">
-                {COUNTRIES.map(([c, n]) => <option key={c + n} value={c}>{n} {c}</option>)}
-              </select>
-              <input autoFocus inputMode="tel" placeholder="Phone number" value={number} onChange={(e) => setNumber(e.target.value)} />
+          <>
+            <div className="story" aria-label="What Natter does">
+              {STORY.map((s) => (
+                <article key={s.title} className="story-card">
+                  <span className="story-emoji">{s.emoji}</span>
+                  <b>{s.title}</b>
+                  <p>{s.text}</p>
+                </article>
+              ))}
             </div>
-            <button disabled={busy || number.replace(/\D/g, '').length < 6}>{busy ? 'Sending…' : 'Send code'}</button>
-          </form>
-        )}
-        {step === 'code' && (
-          <form onSubmit={verify}>
-            <p>Enter the 6-digit code sent to <b>{phone}</b></p>
-            {devCode && <p className="dev-hint">Test mode (no SMS provider set up): your code is <b>{devCode}</b></p>}
-            <input autoFocus className="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" />
-            <button disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Verify'}</button>
-            <button type="button" className="link" onClick={() => { setStep('phone'); setCode(''); }}>Wrong number?</button>
-          </form>
+            <form onSubmit={login}>
+              <label className="phone-field">
+                <span className="prefix">🇮🇳 +91</span>
+                <input autoFocus inputMode="numeric" autoComplete="tel-national" placeholder="98765 43210" maxLength={14}
+                  value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d ]/g, ''))} aria-label="Mobile number" />
+              </label>
+              {number && !valid && digits.length === 10 && <p className="error">Indian mobile numbers start with 6, 7, 8 or 9.</p>}
+              <button className="cta" disabled={busy || !valid}>{busy ? 'Opening…' : 'Continue'}</button>
+            </form>
+          </>
         )}
         {step === 'name' && (
           <form onSubmit={saveName}>
             <p>Welcome! What should people see as your name?</p>
-            <input autoFocus maxLength={50} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
-            <button disabled={busy || !name.trim()}>Continue</button>
-            {user?.phone && <p className="muted">Signed in as {user.phone}</p>}
+            <input className="text-input" autoFocus maxLength={50} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
+            <button className="cta" disabled={busy || !name.trim()}>Let's go</button>
           </form>
         )}
         {error && <p className="error">{error}</p>}

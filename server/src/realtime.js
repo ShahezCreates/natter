@@ -1,41 +1,41 @@
 import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { config } from './config.js';
-import { db, chatIdFor, rowToMessage, getUser } from './db.js';
+import { db, getUser } from './db.js';
 import { verifyToken } from './app.js';
 import { pushTo } from './push.js';
 import { previewOf } from './preview.js';
 
+// Chats are never stored on the server. Messages, receipts and deletions are
+// passed straight to the other phone, which saves them. If that phone is
+// offline they wait in this server's memory only until it reconnects, and are
+// lost if the server restarts before then.
 const MESSAGE_TYPES = new Set(['text', 'sticker', 'image', 'video', 'audio', 'voice', 'file']);
-const PREVIEW = { sticker: 'Sticker', image: 'Photo', video: 'Video', audio: 'Audio', voice: 'Voice message', file: 'File' };
 const RECONNECT_GRACE_MS = 20000;
+const MAX_QUEUE = 5000;
 // Run an async socket handler and log (rather than crash on) errors.
 const safe = (fn) => (...args) => Promise.resolve().then(() => fn(...args)).catch((e) => console.error('[socket]', e));
 
 export function createRealtime(httpServer) {
-  const io = new Server(httpServer, { cors: { origin: config.corsOrigin }, maxHttpBufferSize: 1e6 });
+  const io = new Server(httpServer, { cors: { origin: config.corsOrigin }, maxHttpBufferSize: 2e6 });
   const online = new Map(); // userId -> Set(socketId)
   const calls = new Map(); // callId -> call
+  const queues = new Map(); // userId -> [{ event, payload }] waiting for an offline phone
 
   const isOnline = (userId) => (online.get(userId)?.size || 0) > 0;
   const room = (userId) => `user:${userId}`;
-  async function saveMessage({ from, to, type, body = '', meta = null }) {
-    const msg = {
-      id: crypto.randomUUID(), chat_id: chatIdFor(from, to), sender_id: from, recipient_id: to,
-      type, body, meta: meta ? JSON.stringify(meta) : null, created_at: Date.now(),
-      delivered_at: isOnline(to) ? Date.now() : null, read_at: null,
-    };
-    await db.run(`INSERT INTO messages (id, chat_id, sender_id, recipient_id, type, body, meta, created_at, delivered_at, read_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, 
-      msg.id, msg.chat_id, msg.sender_id, msg.recipient_id, msg.type, msg.body, msg.meta,
-      msg.created_at, msg.delivered_at, msg.read_at);
-    const out = rowToMessage(msg);
-    io.to(room(to)).to(room(from)).emit('message:new', out);
-    if (!isOnline(to) && type !== 'call') {
-      const sender = await getUser(from);
-      pushTo(to, { title: sender?.name || sender?.phone || 'New message', body: previewOf(out), channel: 'messages', tag: `chat-${from}`, data: { kind: 'message', from } });
+
+  // Send now if the user is connected, otherwise hold in memory until they are.
+  function deliver(userId, event, payload) {
+    if (isOnline(userId)) {
+      io.to(room(userId)).emit(event, payload);
+      return true;
     }
-    return out;
+    const q = queues.get(userId) || [];
+    q.push({ event, payload });
+    if (q.length > MAX_QUEUE) q.splice(0, q.length - MAX_QUEUE);
+    queues.set(userId, q);
+    return false;
   }
 
   // ---------- Calls ----------
@@ -79,10 +79,13 @@ export function createRealtime(httpServer) {
       const caller = call.users[call.callerId];
       pushTo(call.calleeId, { title: caller?.name || caller?.phone, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, channel: 'messages', tag: `call-${call.id}`, data: { kind: 'missed', from: call.callerId } });
     }
-    saveMessage({
-      from: call.callerId, to: call.calleeId, type: 'call', body: '',
+    // The call log entry is sent to both phones, which store it themselves.
+    const log = {
+      id: crypto.randomUUID(), from: call.callerId, to: call.calleeId, type: 'call', body: '', createdAt: Date.now(),
       meta: { media: call.media, status: wasActive ? 'completed' : reason === 'declined' ? 'declined' : 'missed', duration },
-    }).catch((e) => console.error('[call log]', e));
+    };
+    deliver(call.callerId, 'message:new', log);
+    deliver(call.calleeId, 'message:new', log);
   }
 
   io.use((socket, next) => {
@@ -101,62 +104,65 @@ export function createRealtime(httpServer) {
     online.get(me).add(socket.id);
     if (firstSocket) socket.broadcast.emit('presence', { userId: me, online: true });
 
-    // Messages sent while this user was offline are now delivered.
-    safe(async () => {
-      const pending = await db.all('SELECT id, sender_id, chat_id FROM messages WHERE recipient_id = ? AND delivered_at IS NULL', me);
-      if (!pending.length) return;
-      const now = Date.now();
-      await db.run('UPDATE messages SET delivered_at = ? WHERE recipient_id = ? AND delivered_at IS NULL', now, me);
-      for (const p of pending) io.to(room(p.sender_id)).emit('message:status', { ids: [p.id], chatId: p.chat_id, deliveredAt: now });
-    })();
+    // Hand over everything that arrived while this phone was offline. It is
+    // removed from memory once the phone confirms it has saved it.
+    const pending = queues.get(me);
+    if (pending?.length) {
+      queues.delete(me);
+      socket.timeout(30000).emit('sync', pending, (err) => {
+        if (err) queues.set(me, [...pending, ...(queues.get(me) || [])]);
+      });
+    }
     // Ring for calls that started while this user was offline.
     for (const c of callsOf(me)) if (c.state === 'ringing' && c.calleeId === me) ringCallee(c);
 
-    // ---- chat ----
-    socket.on('message:send', async (msg, ack = () => {}) => {
-      try {
-        const to = String(msg?.to || '');
-        if (!(await getUser(to))) return ack({ error: 'Unknown recipient' });
-        if (!MESSAGE_TYPES.has(msg.type)) return ack({ error: 'Bad message type' });
-        const body = String(msg.body || '').slice(0, 10000);
-        if (msg.type === 'text' && !body.trim()) return ack({ error: 'Empty message' });
-        const meta = msg.meta && typeof msg.meta === 'object' ? { ...msg.meta, clientId: msg.clientId } : { clientId: msg.clientId };
-        if (meta.url && !String(meta.url).startsWith('/uploads/')) return ack({ error: 'Bad file' });
-        // Replies carry a server-built snapshot of the quoted message.
-        delete meta.replyTo;
-        if (msg.replyToId) {
-          const q = await db.get('SELECT * FROM messages WHERE id = ? AND chat_id = ?', String(msg.replyToId), chatIdFor(me, to));
-          if (q && q.type !== 'deleted') {
-            const qm = rowToMessage(q);
-            meta.replyTo = { id: q.id, from: q.sender_id, type: q.type, preview: q.type === 'text' ? q.body.slice(0, 200) : qm.meta?.name && q.type === 'file' ? qm.meta.name : PREVIEW[q.type] || '' };
-          }
-        }
-        const saved = await saveMessage({ from: me, to, type: msg.type, body, meta });
-        ack({ message: saved });
-      } catch (e) {
-        console.error(e);
-        ack({ error: 'Could not send' });
+    // ---- chat (relay only) ----
+    socket.on('message:send', safe(async (msg, ack = () => {}) => {
+      const to = String(msg?.to || '');
+      const recipient = await getUser(to);
+      if (!recipient) return ack({ error: 'Unknown recipient' });
+      if (!MESSAGE_TYPES.has(msg.type)) return ack({ error: 'Bad message type' });
+      const body = String(msg.body || '').slice(0, 10000);
+      if (msg.type === 'text' && !body.trim()) return ack({ error: 'Empty message' });
+      const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : null;
+      if (JSON.stringify(meta || {}).length > 600_000) return ack({ error: 'Too large' });
+      const env = { id: String(msg.id || crypto.randomUUID()).slice(0, 64), from: me, to, type: msg.type, body, meta, createdAt: Date.now() };
+      deliver(to, 'message:new', env);
+      socket.to(room(me)).emit('message:new', env); // my other devices
+      ack({ ok: true, message: env });
+      if (!isOnline(to)) {
+        const sender = await getUser(me);
+        pushTo(to, { title: sender?.name || sender?.phone || 'New message', body: previewOf(env), channel: 'messages', tag: `chat-${me}`, data: { kind: 'message', from: me } });
       }
+    }));
+
+    // The recipient's phone confirms it saved messages: tell the sender "delivered".
+    socket.on('message:ack', ({ items } = {}) => {
+      const bySender = new Map();
+      for (const it of Array.isArray(items) ? items.slice(0, 1000) : []) {
+        if (!it?.from || !it?.id) continue;
+        if (!bySender.has(it.from)) bySender.set(it.from, []);
+        bySender.get(it.from).push(String(it.id));
+      }
+      const now = Date.now();
+      for (const [from, ids] of bySender) if (from !== me) deliver(from, 'message:status', { ids, peer: me, deliveredAt: now });
     });
 
-    socket.on('message:read', safe(async ({ chatWith } = {}) => {
-      const chatId = chatIdFor(me, String(chatWith));
-      const ids = (await db.all('SELECT id FROM messages WHERE chat_id = ? AND recipient_id = ? AND read_at IS NULL', chatId, me)).map((r) => r.id);
-      if (!ids.length) return;
+    socket.on('message:read', ({ chatWith, ids } = {}) => {
+      if (!chatWith || !Array.isArray(ids) || !ids.length) return;
       const now = Date.now();
-      await db.run('UPDATE messages SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) WHERE chat_id = ? AND recipient_id = ? AND read_at IS NULL', now, now, chatId, me);
-      io.to(room(chatWith)).to(room(me)).emit('message:status', { ids, chatId, readAt: now, deliveredAt: now });
-    }));
+      deliver(String(chatWith), 'message:status', { ids: ids.slice(0, 1000).map(String), peer: me, readAt: now, deliveredAt: now });
+      socket.to(room(me)).emit('message:status', { ids, peer: String(chatWith), readAt: now, mine: false });
+    });
 
-    // Delete for everyone: only the sender can, and the message becomes a placeholder.
-    socket.on('message:delete', safe(async ({ id } = {}, ack = () => {}) => {
-      const row = await db.get('SELECT * FROM messages WHERE id = ?', String(id));
-      if (!row || row.sender_id !== me || row.type === 'call') return ack({ error: 'Cannot delete this message' });
-      await db.run("UPDATE messages SET type = 'deleted', body = '', meta = NULL WHERE id = ?", row.id);
-      const updated = rowToMessage(await db.get('SELECT * FROM messages WHERE id = ?', row.id));
-      io.to(room(row.recipient_id)).to(room(me)).emit('message:update', updated);
+    // Delete for everyone: tell the other phone to replace it with a placeholder.
+    socket.on('message:delete', ({ id, to } = {}, ack = () => {}) => {
+      if (!id || !to) return ack({ error: 'Cannot delete' });
+      const update = { id: String(id), from: me, to: String(to), type: 'deleted' };
+      deliver(String(to), 'message:update', update);
+      socket.to(room(me)).emit('message:update', update);
       ack({ ok: true });
-    }));
+    });
 
     socket.on('typing', ({ to } = {}) => io.to(room(String(to))).emit('typing', { from: me }));
     socket.on('presence:get', ({ userIds } = {}, ack = () => {}) => {
@@ -260,5 +266,5 @@ export function createRealtime(httpServer) {
     });
   });
 
-  return { io, isOnline };
+  return { io, isOnline, deliver };
 }

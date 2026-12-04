@@ -6,17 +6,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { db, chatIdFor, rowToMessage, rowToUser } from './db.js';
-import { normalizePhone, sendOtp, checkOtp } from './otp.js';
+import { db, rowToUser } from './db.js';
 import { iceServersFor } from './turn.js';
 import { saveToken } from './push.js';
-import { uploadDir, remoteStorage, persistUpload, publicUrl, initStorage } from './storage.js';
-
-export { uploadDir };
-await initStorage();
+import { relayDir, registerFile, getFile, dropFile } from './relay.js';
 
 export function signToken(userId) {
-  return jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: '90d' });
+  return jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: '365d' });
 }
 export async function verifyToken(token) {
   let sub;
@@ -24,10 +20,19 @@ export async function verifyToken(token) {
   return (await db.get('SELECT id FROM users WHERE id = ?', sub)) ? sub : null;
 }
 
+// Indian mobile numbers: +91 followed by 10 digits starting with 6-9.
+export function normalizeIndianPhone(input) {
+  if (typeof input !== 'string') return null;
+  let d = input.replace(/[^\d]/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? `+91${d}` : null;
+}
+
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 async function auth(req, res, next) {
-  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '') || String(req.query.t || '');
   const userId = await verifyToken(token).catch(() => null);
   if (!userId) return res.status(401).json({ error: 'Not signed in' });
   req.userId = userId;
@@ -36,35 +41,23 @@ async function auth(req, res, next) {
 
 const upload = multer({
   storage: multer.diskStorage({
-    destination: uploadDir,
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).replace(/[^.\w]/g, '').slice(0, 10);
-      cb(null, crypto.randomBytes(16).toString('hex') + ext);
-    },
+    destination: relayDir,
+    filename: (_req, _file, cb) => cb(null, `up-${crypto.randomBytes(12).toString('hex')}`),
   }),
   limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
 });
 
-export function createApp({ isOnline = () => false } = {}) {
+export function createApp({ isOnline = () => false, onFileCollected = () => {} } = {}) {
   const app = express();
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-  // ---- Auth: phone number + one-time code ----
-  app.post('/api/auth/request-otp', wrap(async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    if (!phone) return res.status(400).json({ error: 'Enter your number with country code, like +14155550123.' });
-    const result = await sendOtp(phone);
-    res.json({ ok: true, phone, ...(config.devOtp ? result : {}) });
-  }));
-
-  app.post('/api/auth/verify-otp', wrap(async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    const code = String(req.body?.code || '').trim();
-    if (!phone || !/^\d{4,8}$/.test(code)) return res.status(400).json({ error: 'Invalid code' });
-    if (!(await checkOtp(phone, code))) return res.status(401).json({ error: 'Wrong or expired code' });
+  // ---- Sign in with an Indian mobile number (no code) ----
+  app.post('/api/auth/login', wrap(async (req, res) => {
+    const phone = normalizeIndianPhone(req.body?.phone);
+    if (!phone) return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number.' });
     let user = await db.get('SELECT * FROM users WHERE phone = ?', phone);
     if (!user) {
       const id = crypto.randomUUID();
@@ -74,28 +67,23 @@ export function createApp({ isOnline = () => false } = {}) {
     res.json({ token: signToken(user.id), user: rowToUser(user), isNew: !user.name });
   }));
 
-  // ---- Profile ----
+  // ---- Profile (name and "about" only; photos stay on the phone) ----
   app.get('/api/me', auth, wrap(async (req, res) => {
     res.json(rowToUser(await db.get('SELECT * FROM users WHERE id = ?', req.userId)));
   }));
   app.patch('/api/me', auth, wrap(async (req, res) => {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 50) : undefined;
     const about = typeof req.body?.about === 'string' ? req.body.about.trim().slice(0, 140) : undefined;
-    const avatarUrl = typeof req.body?.avatarUrl === 'string' ? req.body.avatarUrl : undefined;
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', name, req.userId);
     if (about !== undefined) await db.run('UPDATE users SET about = ? WHERE id = ?', about, req.userId);
-    if (avatarUrl !== undefined && avatarUrl.startsWith('/uploads/')) {
-      await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', avatarUrl, req.userId);
-    }
     res.json(rowToUser(await db.get('SELECT * FROM users WHERE id = ?', req.userId)));
   }));
 
-  // ---- Find people by phone number ----
   app.get('/api/users/lookup', auth, wrap(async (req, res) => {
-    const phone = normalizePhone(String(req.query.phone || ''));
-    if (!phone) return res.status(400).json({ error: 'Enter a number with country code' });
+    const phone = normalizeIndianPhone(String(req.query.phone || ''));
+    if (!phone) return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number' });
     const user = await db.get('SELECT * FROM users WHERE phone = ?', phone);
-    if (!user) return res.status(404).json({ error: 'That number is not on Natter yet' });
+    if (!user) return res.status(404).json({ error: 'That number is not on Natter yet. Invite them!' });
     res.json({ ...rowToUser(user), online: isOnline(user.id) });
   }));
   app.get('/api/users/:id', auth, wrap(async (req, res) => {
@@ -104,51 +92,28 @@ export function createApp({ isOnline = () => false } = {}) {
     res.json({ ...rowToUser(user), online: isOnline(user.id) });
   }));
 
-  // ---- Conversations ----
-  app.get('/api/chats', auth, wrap(async (req, res) => {
-    const me = req.userId;
-    const rows = await db.all(`
-      SELECT m.* FROM messages m
-      JOIN (SELECT chat_id, MAX(created_at) AS t FROM messages
-            WHERE sender_id = ? OR recipient_id = ? GROUP BY chat_id) last
-        ON last.chat_id = m.chat_id AND last.t = m.created_at
-      ORDER BY m.created_at DESC`, me, me);
-    const seen = new Set();
-    const chats = [];
-    for (const r of rows) {
-      if (seen.has(r.chat_id)) continue;
-      seen.add(r.chat_id);
-      const otherId = r.sender_id === me ? r.recipient_id : r.sender_id;
-      const other = await db.get('SELECT * FROM users WHERE id = ?', otherId);
-      const unread = Number((await db.get('SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND recipient_id = ? AND read_at IS NULL', r.chat_id, me)).n);
-      chats.push({ user: { ...rowToUser(other), online: isOnline(otherId) }, lastMessage: rowToMessage(r), unread });
-    }
-    res.json(chats);
-  }));
-
-  app.get('/api/messages/:userId', auth, wrap(async (req, res) => {
-    const chatId = chatIdFor(req.userId, req.params.userId);
-    const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
-    const rows = await db.all('SELECT * FROM messages WHERE chat_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT 100', chatId, before);
-    res.json(rows.reverse().map(rowToMessage));
-  }));
-
-  // ---- Files ----
-  app.post('/api/upload', auth, upload.single('file'), wrap(async (req, res) => {
+  // ---- File relay: held only until the recipient downloads it ----
+  app.post('/api/relay', auth, upload.single('file'), wrap(async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'No file' });
-    await persistUpload(req.file);
-    res.json({
-      url: `/uploads/${req.file.filename}`,
-      name: Buffer.from(req.file.originalname, 'latin1').toString('utf8'),
-      size: req.file.size,
-      mime: req.file.mimetype,
-    });
+    const to = String(req.body?.to || '');
+    if (!(await db.get('SELECT id FROM users WHERE id = ?', to))) {
+      fs.promises.unlink(req.file.path).catch(() => {});
+      return res.status(400).json({ error: 'Unknown recipient' });
+    }
+    const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8').slice(0, 200);
+    const fileId = registerFile({ tmpPath: req.file.path, owner: req.userId, to, mime: req.file.mimetype, name, size: req.file.size });
+    res.json({ fileId, name, size: req.file.size, mime: req.file.mimetype });
   }));
-  if (remoteStorage) {
-    app.get('/uploads/:name', (req, res) => res.redirect(302, publicUrl(req.params.name)));
-  } else {
-    app.use('/uploads', express.static(uploadDir, { maxAge: '30d', immutable: true }));
-  }
+
+  app.get('/api/relay/:id', auth, (req, res) => {
+    const f = getFile(req.params.id);
+    if (!f || f.to !== req.userId) return res.status(404).json({ error: 'File expired or already downloaded' });
+    res.setHeader('content-type', f.mime || 'application/octet-stream');
+    res.setHeader('cache-control', 'no-store');
+    const stream = fs.createReadStream(f.path);
+    stream.pipe(res);
+    res.on('finish', () => { dropFile(req.params.id); onFileCollected(f); });
+  });
 
   // ---- Push notifications (Android app) ----
   app.post('/api/push/register', auth, wrap(async (req, res) => {
@@ -161,11 +126,11 @@ export function createApp({ isOnline = () => false } = {}) {
   // ---- Calls: STUN/TURN servers for WebRTC ----
   app.get('/api/ice', auth, (req, res) => res.json({ iceServers: iceServersFor(req.userId) }));
 
-  // Serve the built web client in production
+  // Serve the built web client: landing page at /, the app at /app
   const clientDist = process.env.CLIENT_DIST || new URL('../../client/dist/', import.meta.url).pathname;
   if (fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));
-    app.get(/^\/(?!api|uploads|socket\.io).*/, (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+    app.get(/^\/(?!api|socket\.io).*/, (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
   }
 
   app.use((err, _req, res, _next) => {

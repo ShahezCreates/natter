@@ -1,7 +1,7 @@
-export const initials = (u) => (u?.name || u?.phone || '?').replace(/^\+/, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+export const initials = (u) => (u?.name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 export const displayName = (u) => u?.name || u?.phone || 'Unknown';
 const hue = (s = '') => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-export const avatarColor = (u) => `hsl(${hue(u?.id)} 55% 52%)`;
+export const avatarColor = (u) => { const h = hue(u?.id); return `linear-gradient(135deg, hsl(${h} 85% 62%), hsl(${(h + 50) % 360} 85% 55%))`; };
 
 export function timeLabel(ts) {
   if (!ts) return '';

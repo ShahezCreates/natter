@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
-import { api, uploadFile } from './api.js';
+import { useState } from 'react';
+import { api } from './api.js';
 import { useStore, openChat, logout, previewOf, updateProfile } from './store.js';
 import Avatar from './Avatar.jsx';
 import { displayName, timeLabel } from './util.js';
-import { Plus, Logout, Check, Camera } from './Icons.jsx';
+import { Plus, Logout, Check } from './Icons.jsx';
 
 export default function Sidebar() {
   const { me, chats, online, activeChat, typing, connected } = useStore();
@@ -14,6 +14,7 @@ export default function Sidebar() {
   const [editing, setEditing] = useState(false);
 
   const list = Object.values(chats)
+    .filter((c) => c.lastMessage || c.user.id === activeChat)
     .filter((c) => !filter || displayName(c.user).toLowerCase().includes(filter.toLowerCase()) || c.user.phone?.includes(filter))
     .sort((a, b) => (b.lastMessage?.createdAt || Infinity) - (a.lastMessage?.createdAt || Infinity));
 
@@ -21,7 +22,7 @@ export default function Sidebar() {
     e.preventDefault();
     setError('');
     try {
-      const user = await api(`/api/users/lookup?phone=${encodeURIComponent(phone.replace(/[^\d+]/g, ''))}`);
+      const user = await api(`/api/users/lookup?phone=${encodeURIComponent(phone.replace(/\D/g, '').slice(-10))}`);
       if (user.id === me.id) throw new Error("That's your own number");
       setAdding(false); setPhone('');
       openChat(user);
@@ -30,39 +31,46 @@ export default function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <header>
+      <header className="side-head">
         <button className="me-btn" onClick={() => setEditing((e) => !e)} title="Edit profile">
-          <Avatar user={me} size={40} />
+          <Avatar user={me} size={42} />
           <div className="me">
             <b>{me.name}</b>
             <small>{connected ? me.about || me.phone : 'Connecting…'}</small>
           </div>
         </button>
-        <button className="icon-btn" title="New chat" onClick={() => setAdding((a) => !a)}><Plus /></button>
-        <button className="icon-btn" title="Log out" onClick={() => confirm('Log out of Natter?') && logout()}><Logout /></button>
+        <button className="icon-btn light" title="Log out" onClick={() => confirm('Log out of Natter? Your chats stay saved on this device.') && logout()}><Logout /></button>
       </header>
       {editing && <Profile me={me} onClose={() => setEditing(false)} />}
       {adding && (
-        <form className="new-chat" onSubmit={startChat}>
-          <input autoFocus inputMode="tel" placeholder="Phone number with country code, e.g. +44…" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <button disabled={!phone}>Chat</button>
+        <form className="new-chat pop" onSubmit={startChat}>
+          <label className="phone-field small">
+            <span className="prefix">+91</span>
+            <input autoFocus inputMode="numeric" placeholder="Friend's mobile number" maxLength={14} value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d ]/g, ''))} />
+          </label>
+          <button className="cta small" disabled={phone.replace(/\D/g, '').length < 10}>Chat</button>
           {error && <p className="error">{error}</p>}
         </form>
       )}
       <input className="search" placeholder="Search chats" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <ul className="chat-list">
-        {list.length === 0 && <li className="empty">No chats yet. Tap + and enter a friend's number to start one.</li>}
-        {list.map(({ user, lastMessage: m, unread }) => {
+        {list.length === 0 && (
+          <li className="empty">
+            <span className="empty-emoji">💬</span>
+            No chats yet. Tap the <b>+</b> button and enter a friend's number.
+          </li>
+        )}
+        {list.map(({ user, lastMessage: m, unread }, i) => {
           const isTyping = Date.now() - (typing[user.id] || 0) < 3000;
           return (
-            <li key={user.id} className={activeChat === user.id ? 'active' : ''} onClick={() => openChat(user)}>
+            <li key={user.id} style={{ '--i': i }} className={activeChat === user.id ? 'active' : ''} onClick={() => openChat(user)}>
               <Avatar user={user} online={online[user.id]} />
               <div className="chat-meta">
                 <div className="row"><b>{displayName(user)}</b><small className={unread ? 'unread-time' : ''}>{timeLabel(m?.createdAt)}</small></div>
                 <div className="row">
                   <span className="preview">
                     {isTyping ? <i className="typing-text">typing…</i> : (
-                      <>{m && m.from === me.id && m.type !== 'call' && <Check double={!!m.deliveredAt} read={!!m.readAt} />} {previewOf(m)}</>
+                      <>{m && m.from === me.id && m.type !== 'call' && m.type !== 'deleted' && <Check double={!!m.deliveredAt} read={!!m.readAt} />} {previewOf(m)}</>
                     )}
                   </span>
                   {unread > 0 && <span className="badge">{unread}</span>}
@@ -72,6 +80,7 @@ export default function Sidebar() {
           );
         })}
       </ul>
+      <button className={`fab ${adding ? 'open' : ''}`} title="New chat" onClick={() => setAdding((a) => !a)}><Plus size={26} /></button>
     </aside>
   );
 }
@@ -80,16 +89,6 @@ function Profile({ me, onClose }) {
   const [name, setName] = useState(me.name);
   const [about, setAbout] = useState(me.about || '');
   const [busy, setBusy] = useState(false);
-  const file = useRef(null);
-
-  async function setPhoto(f) {
-    if (!f?.type.startsWith('image/')) return;
-    setBusy(true);
-    try {
-      const info = await uploadFile(f);
-      await updateProfile({ avatarUrl: info.url });
-    } catch (e) { alert(e.message); } finally { setBusy(false); }
-  }
   async function save(e) {
     e.preventDefault();
     if (!name.trim()) return;
@@ -97,14 +96,11 @@ function Profile({ me, onClose }) {
     try { await updateProfile({ name, about }); onClose(); } catch (err) { alert(err.message); } finally { setBusy(false); }
   }
   return (
-    <form className="profile" onSubmit={save}>
-      <button type="button" className="avatar-edit" onClick={() => file.current.click()} title="Change profile photo">
-        <Avatar user={me} size={96} /><span><Camera /></span>
-      </button>
-      <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { setPhoto(e.target.files[0]); e.target.value = ''; }} />
+    <form className="profile pop" onSubmit={save}>
+      <Avatar user={{ ...me, name }} size={84} />
       <label>Name<input value={name} maxLength={50} onChange={(e) => setName(e.target.value)} /></label>
       <label>About<input value={about} maxLength={140} placeholder="Hey there! I'm on Natter." onChange={(e) => setAbout(e.target.value)} /></label>
-      <small className="muted">{me.phone}</small>
+      <small className="muted">{me.phone} · chats are saved only on this device</small>
       <div className="row-btns">
         <button type="button" className="secondary" onClick={onClose}>Cancel</button>
         <button disabled={busy || !name.trim()}>Save</button>

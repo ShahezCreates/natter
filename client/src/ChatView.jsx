@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, Fragment } from 'react';
-import { useStore, openChat, sendMessage, sendTyping, deleteMessage, previewOf } from './store.js';
-import { abs } from './native.js';
+import { useStore, openChat, sendMessage, sendTyping, deleteMessage, retryMessage, previewOf } from './store.js';
+import { useLocalFile } from './files.js';
 import { VoiceRecorder, VoicePlayer } from './Voice.jsx';
-import { uploadFile } from './api.js';
 import { calls } from './calls.js';
 import Avatar from './Avatar.jsx';
-import { stickerPacks, stickerSrc, customStickers, addCustomSticker, emojis } from './stickers.js';
+import { stickerPacks, stickerSrc, customStickers, addCustomSticker, stickerFromImage, emojis } from './stickers.js';
 import { displayName, clock, dayLabel, lastSeenLabel, fileSize, duration } from './util.js';
 import { Phone, Video, Send, Clip, Smile, Back, Download, FileIcon, Check, Plus, Mic, Reply, Copy, Trash, Close } from './Icons.jsx';
 
@@ -42,9 +41,12 @@ export default function ChatView() {
       const key = crypto.randomUUID();
       setUploads((u) => [...u, { key, name: file.name, progress: 0 }]);
       try {
-        const info = await uploadFile(file, (p) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, progress: p } : x))));
-        await sendMessage(peer.id, { type: extra.type || kindOf(info.mime), meta: { ...info, ...extra.meta }, replyTo });
+        const sent = await sendMessage(peer.id, {
+          type: extra.type || kindOf(file.type), meta: { ...extra.meta }, replyTo, file,
+          onProgress: (p) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, progress: p } : x))),
+        });
         setReplyTo(null);
+        if (sent?.failed) throw new Error('Could not send. Check your internet and tap the message to retry.');
       } catch (e) {
         alert(`${file.name}: ${e.message}`);
       } finally {
@@ -100,6 +102,33 @@ export default function ChatView() {
   );
 }
 
+// Photos, videos, voice notes and files, read from this device's storage.
+function LocalMedia({ m }) {
+  const meta = m.meta;
+  const version = useStore((st) => st.fileVersion);
+  const { url, missing } = useLocalFile(meta.fileId, version);
+  if (!url) {
+    const mine = m.from !== m.peer;
+    return (
+      <div className="media-wait">
+        {missing && (meta.expired || mine) ? '⚠️ Not saved on this device' : <><span className="spinner" /> Downloading…</>}
+        <small>{meta.name} · {fileSize(meta.size)}</small>
+      </div>
+    );
+  }
+  if (m.type === 'voice') return <VoicePlayer src={url} seconds={meta.duration} />;
+  if (m.type === 'image') return <a href={url} target="_blank" rel="noreferrer"><img className="media" src={url} alt={meta.name} /></a>;
+  if (m.type === 'video') return <video className="media" src={url} controls preload="metadata" playsInline />;
+  if (m.type === 'audio') return <audio src={url} controls preload="metadata" />;
+  return (
+    <a className="file-card" href={url} download={meta.name}>
+      <FileIcon size={30} />
+      <span><b>{meta.name}</b><small>{fileSize(meta.size)}</small></span>
+      <Download size={20} />
+    </a>
+  );
+}
+
 function Quote({ q, mine, peerName, myId, onClose }) {
   if (!q) return null;
   const who = q.from === myId ? 'You' : peerName;
@@ -132,7 +161,8 @@ function Message({ m, mine, onCallBack, selected, onSelect, onReply, peerName })
     <div className={`msg-actions ${mine ? 'mine' : ''}`} onClick={(e) => e.stopPropagation()}>
       <button onClick={onReply}><Reply size={16} /> Reply</button>
       {m.type === 'text' && <button onClick={() => { navigator.clipboard?.writeText(m.body); onSelect(); }}><Copy size={16} /> Copy</button>}
-      {mine && <button className="danger" onClick={() => { if (confirm('Delete this message for everyone?')) deleteMessage(m.id); onSelect(); }}><Trash size={16} /> Delete</button>}
+      {mine && m.failed && <button onClick={() => { retryMessage(m); onSelect(); }}>↻ Retry</button>}
+      {mine && <button className="danger" onClick={() => { if (confirm('Delete this message for everyone?')) deleteMessage(m); onSelect(); }}><Trash size={16} /> Delete</button>}
     </div>
   );
   const quote = meta.replyTo && <Quote q={meta.replyTo} peerName={peerName} myId={mine ? m.from : m.to} />;
@@ -146,17 +176,7 @@ function Message({ m, mine, onCallBack, selected, onSelect, onReply, peerName })
     <>
     <div className={`msg ${mine ? 'mine' : ''} ${m.type} ${selected ? 'selected' : ''}`} onClick={(e) => { if (!e.target.closest('a,video,audio,button,.voice')) onSelect(); }}>
       {quote}
-      {m.type === 'voice' && <VoicePlayer src={abs(meta.url)} seconds={meta.duration} />}
-      {m.type === 'image' && <a href={abs(meta.url)} target="_blank" rel="noreferrer"><img className="media" src={abs(meta.url)} alt={meta.name} loading="lazy" /></a>}
-      {m.type === 'video' && <video className="media" src={abs(meta.url)} controls preload="metadata" />}
-      {m.type === 'audio' && <audio src={abs(meta.url)} controls preload="metadata" />}
-      {m.type === 'file' && (
-        <a className="file-card" href={abs(meta.url)} download={meta.name} target="_blank" rel="noreferrer">
-          <FileIcon size={30} />
-          <span><b>{meta.name}</b><small>{fileSize(meta.size)}</small></span>
-          <Download size={20} />
-        </a>
-      )}
+      {meta.fileId && <LocalMedia m={m} />}
       {m.body && <p>{m.body}</p>}
       {footer}
     </div>
@@ -191,8 +211,7 @@ function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId }) {
 
   async function makeSticker(file) {
     if (!file?.type.startsWith('image/')) return;
-    const info = await uploadFile(file);
-    addCustomSticker(info.url);
+    addCustomSticker(await stickerFromImage(file));
     setMine(customStickers());
   }
 
@@ -213,7 +232,7 @@ function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId }) {
             {panel === 'mine' && (
               <>
                 <button className="add-sticker" onClick={() => stickerInput.current.click()} title="Make a sticker from an image"><Plus /></button>
-                {mine.map((url) => <button key={url} onClick={() => sendSticker({ url })}><img src={abs(url)} alt="" /></button>)}
+                {mine.map((url) => <button key={url.slice(-40)} onClick={() => sendSticker({ dataUrl: url })}><img src={url} alt="" /></button>)}
               </>
             )}
           </div>

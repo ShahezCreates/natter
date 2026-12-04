@@ -1,19 +1,22 @@
-// Tiny global store for chats, messages and presence, shared via useSyncExternalStore.
+// App state. Chats, photos and files live only on this device (IndexedDB);
+// the server just passes messages between phones.
 import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
-import { api, getToken } from './api.js';
+import { api, getToken, uploadFile } from './api.js';
 import { notify } from './notify.js';
 import { getServer, setupPush } from './native.js';
+import { openDb, persistStorage } from './idb.js';
 
 const listeners = new Set();
 let state = {
   me: null,
-  chats: {},        // userId -> { user, lastMessage, unread }
-  messages: {},     // userId -> [message]
-  online: {},       // userId -> bool
-  typing: {},       // userId -> timestamp
-  activeChat: null, // userId
+  chats: {},        // peerId -> { user, lastMessage, unread }
+  messages: {},     // peerId -> [message] (sorted by time)
+  online: {},
+  typing: {},
+  activeChat: null,
   connected: false,
+  fileVersion: 0,   // bumps when a downloaded file lands, so media re-render
 };
 const set = (patch) => {
   state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
@@ -24,78 +27,147 @@ export const useStore = (sel = (s) => s) =>
   useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => sel(state));
 
 export let socket = null;
-const otherOf = (m) => (m.from === state.me.id ? m.to : m.from);
+let db = null;
+const peerOf = (m) => (m.from === state.me.id ? m.to : m.from);
 
-function upsertMessage(m, { countUnread = true } = {}) {
-  const peer = otherOf(m);
+export const getFileBlob = (fileId) => (db ? db.get('files', fileId) : Promise.resolve(null));
+
+// ----- local storage of messages -----
+function rebuildChat(s, peer, list) {
+  const prev = s.chats[peer] || { user: { id: peer, name: '', phone: '' }, unread: 0 };
+  const lastMessage = list[list.length - 1] || null;
+  const unread = list.filter((m) => m.from === peer && !m.readAt && m.type !== 'call').length;
+  return { ...prev, lastMessage, unread };
+}
+
+async function saveMessage(m) {
+  const peer = peerOf(m);
+  const local = { ...m, peer };
+  await db.put('messages', local);
   set((s) => {
-    const list = s.messages[peer] ? [...s.messages[peer]] : null;
-    if (list) {
-      const i = list.findIndex((x) => x.id === m.id || (m.meta?.clientId && x.meta?.clientId === m.meta.clientId));
-      if (i >= 0) list[i] = m; else list.push(m);
-    }
-    const prev = s.chats[peer];
-    const isIncoming = m.from !== s.me.id;
-    const viewing = s.activeChat === peer && document.visibilityState === 'visible';
-    return {
-      messages: list ? { ...s.messages, [peer]: list } : s.messages,
-      chats: {
-        ...s.chats,
-        [peer]: {
-          user: prev?.user || { id: peer, name: '', phone: '' },
-          lastMessage: !prev?.lastMessage || prev.lastMessage.createdAt <= m.createdAt ? m : prev.lastMessage,
-          unread: (prev?.unread || 0) + (countUnread && isIncoming && !viewing && !m.readAt && !m.pending ? 1 : 0),
-        },
-      },
-    };
+    const list = [...(s.messages[peer] || [])];
+    const i = list.findIndex((x) => x.id === local.id);
+    if (i >= 0) list[i] = { ...list[i], ...local }; else list.push(local);
+    list.sort((a, b) => a.createdAt - b.createdAt);
+    return { messages: { ...s.messages, [peer]: list }, chats: { ...s.chats, [peer]: rebuildChat(s, peer, list) } };
   });
+  ensureContact(peer);
+  return local;
+}
+
+async function patchMessages(peer, ids, patch) {
+  const idSet = new Set(ids);
+  const list = state.messages[peer] || [];
+  const changed = [];
+  const next = list.map((m) => {
+    if (!idSet.has(m.id)) return m;
+    const updated = typeof patch === 'function' ? patch(m) : { ...m, ...patch };
+    changed.push(updated);
+    return updated;
+  });
+  if (!changed.length) return;
+  await Promise.all(changed.map((m) => db.put('messages', m)));
+  set((s) => ({ messages: { ...s.messages, [peer]: next }, chats: { ...s.chats, [peer]: rebuildChat(s, peer, next) } }));
+}
+
+const contactsLoading = new Set();
+async function ensureContact(id, fresh = false) {
+  if (!fresh && (state.chats[id]?.user?.name || contactsLoading.has(id))) return;
+  contactsLoading.add(id);
+  try {
+    const user = await api(`/api/users/${id}`);
+    await db.put('contacts', user);
+    set((s) => ({
+      chats: { ...s.chats, [id]: { ...(s.chats[id] || { lastMessage: null, unread: 0 }), user } },
+      online: { ...s.online, [id]: user.online },
+    }));
+  } catch { /* offline: try again later */ } finally { contactsLoading.delete(id); }
+}
+
+// ----- receiving -----
+async function receive(m) {
+  const mine = m.from === state.me.id;
+  const existing = (state.messages[peerOf(m)] || []).find((x) => x.id === m.id);
+  const saved = await saveMessage(existing ? { ...m, deliveredAt: existing.deliveredAt, readAt: existing.readAt } : m);
+  if (!mine && m.meta?.fileId) downloadFile(saved);
+  return { saved, mine };
+}
+
+async function downloadFile(m) {
+  try {
+    const res = await fetch(`${getServer()}/api/relay/${m.meta.fileId}`, { headers: { authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) throw new Error('gone');
+    await db.put('files', await res.blob(), m.meta.fileId);
+    set((s) => ({ fileVersion: s.fileVersion + 1 }));
+  } catch {
+    patchMessages(peerOf(m), [m.id], (x) => ({ ...x, meta: { ...x.meta, expired: true } }));
+  }
+}
+
+async function applyEvent(event, payload) {
+  if (event === 'message:new') return receive(payload);
+  if (event === 'message:status') {
+    const { ids, peer, deliveredAt, readAt } = payload;
+    return patchMessages(peer, ids, (m) => ({
+      ...m, deliveredAt: m.deliveredAt || deliveredAt || null, readAt: m.readAt || readAt || null, pending: false,
+    }));
+  }
+  if (event === 'message:update' && payload.type === 'deleted') {
+    const peer = payload.from === state.me.id ? payload.to : payload.from;
+    const target = (state.messages[peer] || []).find((m) => m.id === payload.id);
+    if (target?.meta?.fileId) db.del('files', target.meta.fileId).catch(() => {});
+    return patchMessages(peer, [payload.id], (m) => ({ ...m, type: 'deleted', body: '', meta: null }));
+  }
+  return null;
+}
+
+function ackSaved(list) {
+  const items = list.filter((m) => m && m.from !== state.me.id && m.type !== 'call').map((m) => ({ id: m.id, from: m.from }));
+  if (items.length) socket.emit('message:ack', { items });
 }
 
 export async function connect(me) {
-  set({ me });
-  const chats = await api('/api/chats');
-  set({
-    chats: Object.fromEntries(chats.map((c) => [c.user.id, c])),
-    online: Object.fromEntries(chats.map((c) => [c.user.id, c.user.online])),
+  db = await openDb(`natter-${me.id}`);
+  persistStorage();
+  const [msgs, contacts] = await Promise.all([db.all('messages'), db.all('contacts')]);
+  const messages = {};
+  for (const m of msgs.sort((a, b) => a.createdAt - b.createdAt)) (messages[m.peer] ||= []).push(m);
+  const chats = {};
+  for (const c of contacts) chats[c.id] = { user: c, lastMessage: null, unread: 0 };
+  set({ me, messages, chats });
+  set((s) => {
+    const next = { ...s.chats };
+    for (const peer of Object.keys(messages)) next[peer] = rebuildChat({ chats: next }, peer, messages[peer]);
+    return { chats: next };
   });
+  // Messages that never got sent (app closed while offline) are marked failed.
+  for (const list of Object.values(messages)) {
+    const stuck = list.filter((m) => m.pending);
+    if (stuck.length) patchMessages(stuck[0].peer, stuck.map((m) => m.id), { pending: false, failed: true });
+  }
+  for (const c of contacts) ensureContact(c.id, true);
 
   socket = io(getServer() || undefined, { auth: { token: getToken() }, transports: ['websocket', 'polling'] });
   socket.on('connect', () => set({ connected: true }));
   socket.on('disconnect', () => set({ connected: false }));
   socket.on('connect_error', (e) => { if (e.message === 'unauthorized') logout(); });
 
+  socket.on('sync', async (items, ack) => {
+    const received = [];
+    for (const { event, payload } of items) {
+      const r = await applyEvent(event, payload).catch(() => null);
+      if (event === 'message:new' && r && !r.mine) received.push(r.saved);
+    }
+    ack?.();
+    ackSaved(received);
+    if (received.length) afterIncoming(received[received.length - 1], received.length);
+  });
   socket.on('message:new', async (m) => {
-    const peer = otherOf(m);
-    if (!state.chats[peer]?.user?.name) {
-      const user = await api(`/api/users/${peer}`).catch(() => null);
-      if (user) set((s) => ({ chats: { ...s.chats, [peer]: { ...(s.chats[peer] || { unread: 0 }), user } }, online: { ...s.online, [peer]: user.online } }));
-    }
-    upsertMessage(m);
-    if (state.typing[m.from]) set((s) => ({ typing: { ...s.typing, [m.from]: 0 } }));
-    if (m.from !== state.me.id && m.type !== 'call') {
-      if (state.activeChat === peer && document.visibilityState === 'visible') markRead(peer);
-      else notify(state.chats[peer]?.user?.name || 'New message', previewOf(m), `msg-${peer}`);
-    }
+    const { saved, mine } = await receive(m);
+    if (!mine) { ackSaved([saved]); afterIncoming(saved, 1); }
   });
-  socket.on('message:update', (m) => upsertMessage(m, { countUnread: false }));
-  socket.on('message:status', ({ ids, readAt, deliveredAt }) => {
-    const idSet = new Set(ids);
-    set((s) => {
-      const messages = {};
-      for (const [peer, list] of Object.entries(s.messages)) {
-        messages[peer] = list.some((m) => idSet.has(m.id))
-          ? list.map((m) => (idSet.has(m.id) ? { ...m, readAt: readAt || m.readAt, deliveredAt: deliveredAt || m.deliveredAt } : m))
-          : list;
-      }
-      const chats = {};
-      for (const [peer, c] of Object.entries(s.chats)) {
-        const lm = c.lastMessage && idSet.has(c.lastMessage.id)
-          ? { ...c.lastMessage, readAt: readAt || c.lastMessage.readAt, deliveredAt: deliveredAt || c.lastMessage.deliveredAt } : c.lastMessage;
-        chats[peer] = { ...c, lastMessage: lm, unread: readAt && c.lastMessage?.from === peer && idSet.has(c.lastMessage?.id) ? 0 : c.unread };
-      }
-      return { messages, chats };
-    });
-  });
+  socket.on('message:status', (p) => applyEvent('message:status', p));
+  socket.on('message:update', (p) => applyEvent('message:update', p));
   socket.on('presence', ({ userId, online, lastSeen }) => set((s) => ({
     online: { ...s.online, [userId]: online },
     chats: s.chats[userId] && lastSeen ? { ...s.chats, [userId]: { ...s.chats[userId], user: { ...s.chats[userId].user, lastSeen } } } : s.chats,
@@ -111,54 +183,84 @@ export async function connect(me) {
   return socket;
 }
 
+function afterIncoming(m, count) {
+  if (m.type === 'call') return;
+  const peer = m.from;
+  if (state.typing[peer]) set((s) => ({ typing: { ...s.typing, [peer]: 0 } }));
+  if (state.activeChat === peer && document.visibilityState === 'visible') markRead(peer);
+  else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`);
+}
+
 export function logout() {
   const server = localStorage.getItem('natter.server');
-  localStorage.clear();
+  localStorage.removeItem('natter.token');
   if (server) localStorage.setItem('natter.server', server);
   location.reload();
 }
 
-export async function openChat(user) {
+export function openChat(user) {
   set((s) => ({
     activeChat: user?.id || null,
     chats: user && !s.chats[user.id] ? { ...s.chats, [user.id]: { user, lastMessage: null, unread: 0 } } : s.chats,
     online: user && user.online !== undefined ? { ...s.online, [user.id]: user.online } : s.online,
   }));
   if (!user) return;
-  if (!state.messages[user.id]) {
-    const list = await api(`/api/messages/${user.id}`);
-    set((s) => ({ messages: { ...s.messages, [user.id]: list } }));
-  }
+  if (user.name) db.put('contacts', user).catch(() => {});
   markRead(user.id);
 }
 
 export function markRead(peerId) {
-  socket?.emit('message:read', { chatWith: peerId });
-  set((s) => (s.chats[peerId] ? { chats: { ...s.chats, [peerId]: { ...s.chats[peerId], unread: 0 } } } : {}));
+  const ids = (state.messages[peerId] || []).filter((m) => m.from === peerId && !m.readAt && m.type !== 'call').map((m) => m.id);
+  if (!ids.length) return;
+  patchMessages(peerId, ids, { readAt: Date.now() });
+  socket?.emit('message:read', { chatWith: peerId, ids });
 }
 
-export function sendMessage(to, { type, body = '', meta = {}, replyTo = null }) {
-  const clientId = crypto.randomUUID();
-  const replyMeta = replyTo ? { id: replyTo.id, from: replyTo.from, type: replyTo.type, preview: previewOf(replyTo) } : undefined;
-  const optimistic = {
-    id: clientId, from: state.me.id, to, type, body, meta: { ...meta, clientId, replyTo: replyMeta },
-    createdAt: Date.now(), pending: true,
-  };
-  upsertMessage(optimistic);
-  return new Promise((resolve) => {
-    socket.timeout(15000).emit('message:send', { to, type, body, meta, clientId, replyToId: replyTo?.id }, (err, res) => {
-      if (err || res?.error) {
-        upsertMessage({ ...optimistic, pending: false, failed: true });
-        return resolve(null);
-      }
-      upsertMessage(res.message);
-      resolve(res.message);
+// Send text, a sticker, or a file. Files are uploaded to the relay, which
+// deletes them once the other phone has downloaded them.
+export async function sendMessage(to, { type, body = '', meta = {}, replyTo = null, file = null, onProgress }) {
+  const id = crypto.randomUUID();
+  const reply = replyTo ? { id: replyTo.id, from: replyTo.from, type: replyTo.type, preview: previewOf(replyTo) } : undefined;
+  let fullMeta = { ...meta, ...(reply && { replyTo: reply }) };
+  if (file) fullMeta = { ...fullMeta, fileId: `local-${id}`, name: file.name, size: file.size, mime: file.type };
+  const draft = { id, from: state.me.id, to, type, body, meta: fullMeta, createdAt: Date.now(), pending: true };
+  if (file) await db.put('files', file, fullMeta.fileId);
+  await saveMessage(draft);
+  try {
+    if (file) {
+      const info = await uploadFile(file, to, onProgress);
+      await db.put('files', file, info.fileId);
+      db.del('files', fullMeta.fileId).catch(() => {});
+      fullMeta = { ...fullMeta, fileId: info.fileId };
+      await saveMessage({ ...draft, meta: fullMeta });
+      set((s) => ({ fileVersion: s.fileVersion + 1 }));
+    }
+    const res = await new Promise((resolve) => {
+      socket.timeout(15000).emit('message:send', { to, id, type, body, meta: fullMeta }, (err, r) => resolve(err ? { error: 'offline' } : r));
     });
-  });
+    if (res?.error) throw new Error(res.error);
+    return saveMessage({ ...draft, meta: fullMeta, pending: false, createdAt: res.message.createdAt });
+  } catch {
+    return saveMessage({ ...draft, meta: fullMeta, pending: false, failed: true });
+  }
 }
 
-export function deleteMessage(id) {
-  socket.emit('message:delete', { id }, (res) => res?.error && alert(res.error));
+export async function retryMessage(m) {
+  const file = m.meta?.fileId ? await getFileBlob(m.meta.fileId) : null;
+  await db.del('messages', m.id);
+  set((s) => {
+    const list = (s.messages[m.peer] || []).filter((x) => x.id !== m.id);
+    return { messages: { ...s.messages, [m.peer]: list }, chats: { ...s.chats, [m.peer]: rebuildChat(s, m.peer, list) } };
+  });
+  const meta = { ...m.meta };
+  delete meta.fileId;
+  return sendMessage(m.to, { type: m.type, body: m.body, meta, file: file ? new File([file], m.meta.name || 'file', { type: m.meta.mime }) : null });
+}
+
+export function deleteMessage(m) {
+  socket.emit('message:delete', { id: m.id, to: m.to });
+  if (m.meta?.fileId) db.del('files', m.meta.fileId).catch(() => {});
+  patchMessages(m.peer, [m.id], (x) => ({ ...x, type: 'deleted', body: '', meta: null }));
 }
 
 export async function updateProfile(patch) {

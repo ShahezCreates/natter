@@ -1,6 +1,6 @@
 # Natter
 
-An original messaging and calling web app: sign in with your phone number, chat one to one,
+An original messaging and calling app for India: sign in with just your mobile number, chat one to one,
 send stickers, voice messages, photos, videos and any file, reply to or delete messages,
 and make HD voice and video calls.
 

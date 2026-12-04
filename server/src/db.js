@@ -1,4 +1,5 @@
-// Database: SQLite on local disk by default, or Postgres when DATABASE_URL is
+// Database (accounts and push tokens only; chats and files are never stored):
+// SQLite on local disk by default, or Postgres when DATABASE_URL is
 // set (for free hosts like Render whose disk is wiped on restart, e.g. with a
 // free Supabase or Neon database). Queries are written once with `?`
 // placeholders and portable SQL, and both backends share one async API.
@@ -16,27 +17,6 @@ CREATE TABLE IF NOT EXISTS users (
   created_at BIGINT NOT NULL,
   last_seen BIGINT
 );
-CREATE TABLE IF NOT EXISTS otps (
-  phone TEXT PRIMARY KEY,
-  code_hash TEXT NOT NULL,
-  expires_at BIGINT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  sent_at BIGINT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS messages (
-  id TEXT PRIMARY KEY,
-  chat_id TEXT NOT NULL,
-  sender_id TEXT NOT NULL REFERENCES users(id),
-  recipient_id TEXT NOT NULL REFERENCES users(id),
-  type TEXT NOT NULL,
-  body TEXT NOT NULL DEFAULT '',
-  meta TEXT,
-  created_at BIGINT NOT NULL,
-  delivered_at BIGINT,
-  read_at BIGINT
-);
-CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
 CREATE TABLE IF NOT EXISTS push_tokens (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
