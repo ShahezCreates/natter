@@ -77,7 +77,7 @@ export function createRealtime(httpServer) {
     if (!wasActive && reason !== 'declined') {
       // Replaces the ringing notification on the callee's phone.
       const caller = call.users[call.callerId];
-      pushTo(call.calleeId, { title: caller?.name || caller?.phone, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, channel: 'messages', tag: `call-${call.id}`, data: { kind: 'missed', from: call.callerId } });
+      pushTo(call.calleeId, { title: caller?.name || caller?.username, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, channel: 'messages', tag: `call-${call.id}`, data: { kind: 'missed', from: call.callerId } });
     }
     // The call log entry is sent to both phones, which store it themselves.
     const log = {
@@ -132,7 +132,7 @@ export function createRealtime(httpServer) {
       ack({ ok: true, message: env });
       if (!isOnline(to)) {
         const sender = await getUser(me);
-        pushTo(to, { title: sender?.name || sender?.phone || 'New message', body: previewOf(env), channel: 'messages', tag: `chat-${me}`, data: { kind: 'message', from: me } });
+        pushTo(to, { title: sender?.name || sender?.username || 'New message', body: previewOf(env), channel: 'messages', tag: `chat-${me}`, data: { kind: 'message', from: me } });
       }
     }));
 
@@ -188,7 +188,7 @@ export function createRealtime(httpServer) {
       // Ring the callee's phone even if the app is closed. Opening it reconnects
       // and the server re-sends the ringing call.
       pushTo(to, {
-        title: caller?.name || caller?.phone, body: `Incoming ${call.media === 'video' ? 'video' : 'voice'} call · tap to answer`,
+        title: caller?.name || caller?.username, body: `Incoming ${call.media === 'video' ? 'video' : 'voice'} call · tap to answer`,
         channel: 'calls', tag: `call-${call.id}`, ttlSeconds: Math.ceil(config.ringTimeoutMs / 1000), data: { kind: 'call', callId: call.id, from: me },
       });
     }));
@@ -266,5 +266,16 @@ export function createRealtime(httpServer) {
     });
   });
 
-  return { io, isOnline, deliver };
+  // Signs a user out everywhere (password reset), or for a deleted account
+  // also ends their calls and drops anything still waiting for them.
+  function disconnectUser(userId, { deleted = false } = {}) {
+    if (deleted) {
+      for (const call of callsOf(userId)) endCall(call, 'hangup', userId);
+      queues.delete(userId);
+    }
+    io.to(room(userId)).emit('session:ended', { reason: deleted ? 'deleted' : 'signed-out' });
+    io.in(room(userId)).disconnectSockets(true);
+  }
+
+  return { io, isOnline, deliver, disconnectUser };
 }

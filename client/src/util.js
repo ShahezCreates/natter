@@ -1,5 +1,5 @@
 export const initials = (u) => (u?.name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-export const displayName = (u) => u?.name || u?.phone || 'Unknown';
+export const displayName = (u) => u?.name || (u?.username ? `@${u.username}` : 'Unknown');
 const hue = (s = '') => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 // Flat, sticker-like colours that sit well on both the cream and the ink theme.
 const SWATCHES = ['#c8f051', '#b9a4ff', '#ff8a5c', '#7dd3fc', '#ff9ecf', '#6ee7b7', '#fde047', '#fca5a5'];

@@ -5,28 +5,31 @@ import Avatar from './Avatar.jsx';
 import Wordmark from './Wordmark.jsx';
 import { APP_NAME } from './brand.js';
 import { displayName, timeLabel } from './util.js';
-import { Plus, Logout, Check } from './Icons.jsx';
+import { Plus, Logout, Check, Shield } from './Icons.jsx';
+import Admin from './Admin.jsx';
+import { setToken } from './api.js';
 
 export default function Sidebar() {
   const { me, chats, online, activeChat, typing, connected } = useStore();
   const [adding, setAdding] = useState(false);
-  const [phone, setPhone] = useState('');
+  const [username, setUsername] = useState('');
+  const [admin, setAdmin] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [editing, setEditing] = useState(false);
 
   const list = Object.values(chats)
     .filter((c) => c.lastMessage || c.user.id === activeChat)
-    .filter((c) => !filter || displayName(c.user).toLowerCase().includes(filter.toLowerCase()) || c.user.phone?.includes(filter))
+    .filter((c) => !filter || displayName(c.user).toLowerCase().includes(filter.toLowerCase()) || c.user.username?.toLowerCase().includes(filter.toLowerCase().replace(/^@/, '')))
     .sort((a, b) => (b.lastMessage?.createdAt || Infinity) - (a.lastMessage?.createdAt || Infinity));
 
   async function startChat(e) {
     e.preventDefault();
     setError('');
     try {
-      const user = await api(`/api/users/lookup?phone=${encodeURIComponent(phone.replace(/\D/g, '').slice(-10))}`);
-      if (user.id === me.id) throw new Error("That's your own number");
-      setAdding(false); setPhone('');
+      const user = await api(`/api/users/lookup?username=${encodeURIComponent(username.trim().replace(/^@/, ''))}`);
+      if (user.id === me.id) throw new Error("That's you!");
+      setAdding(false); setUsername('');
       openChat(user);
     } catch (err) { setError(err.message); }
   }
@@ -42,19 +45,22 @@ export default function Sidebar() {
           <Avatar user={me} size={42} />
           <div className="me">
             <b>{me.name}</b>
-            <small>{connected ? me.about || me.phone : 'Connecting…'}</small>
+            <small>{connected ? me.about || `@${me.username}` : 'Connecting…'}</small>
           </div>
         </button>
+        {me.isAdmin && <button className="icon-btn light" title="Admin" onClick={() => setAdmin(true)}><Shield /></button>}
         <button className="icon-btn light" title="Log out" onClick={() => confirm(`Log out of ${APP_NAME}? Your chats stay saved on this device.`) && logout()}><Logout /></button>
       </header>
       {editing && <Profile me={me} onClose={() => setEditing(false)} />}
+      {admin && <Admin me={me} onClose={() => setAdmin(false)} />}
       {adding && (
         <form className="new-chat pop" onSubmit={startChat}>
           <label className="phone-field small">
-            <span className="prefix">+91</span>
-            <input autoFocus inputMode="numeric" placeholder="Friend's mobile number" maxLength={14} value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d ]/g, ''))} />
+            <span className="prefix">@</span>
+            <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="friend's username" maxLength={21}
+              value={username} onChange={(e) => setUsername(e.target.value.replace(/[^A-Za-z0-9_.@]/g, ''))} />
           </label>
-          <button className="cta small" disabled={phone.replace(/\D/g, '').length < 10}>Chat</button>
+          <button className="cta small" disabled={username.replace(/^@/, '').length < 3}>Chat</button>
           {error && <p className="error">{error}</p>}
         </form>
       )}
@@ -63,7 +69,7 @@ export default function Sidebar() {
         {list.length === 0 && (
           <li className="empty">
             <span className="empty-emoji">💬</span>
-            No chats yet. Tap the <b>+</b> button and enter a friend's number.
+            No chats yet. Tap the <b>+</b> button and enter a friend's username.
           </li>
         )}
         {list.map(({ user, lastMessage: m, unread }, i) => {
@@ -106,11 +112,45 @@ function Profile({ me, onClose }) {
       <Avatar user={{ ...me, name }} size={84} />
       <label>Name<input value={name} maxLength={50} onChange={(e) => setName(e.target.value)} /></label>
       <label>About<input value={about} maxLength={140} placeholder={`Hey there! I'm on ${APP_NAME}.`} onChange={(e) => setAbout(e.target.value)} /></label>
-      <small className="muted">{me.phone} · chats are saved only on this device</small>
+      <small className="muted">@{me.username} · chats are saved only on this device</small>
+      <PasswordChange />
       <div className="row-btns">
         <button type="button" className="secondary" onClick={onClose}>Cancel</button>
         <button disabled={busy || !name.trim()}>Save</button>
       </div>
     </form>
+  );
+}
+
+function PasswordChange() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [msg, setMsg] = useState('');
+  async function change() {
+    setMsg('');
+    try {
+      const { token } = await api('/api/me/password', { method: 'POST', body: { current, password: next } });
+      setToken(token);
+      setCurrent(''); setNext(''); setOpen(false);
+      setMsg('Password changed. Your other devices are signed out.');
+    } catch (err) { setMsg(err.message); }
+  }
+  if (!open) return (
+    <>
+      {msg && <small className="muted">{msg}</small>}
+      <button type="button" className="link" onClick={() => setOpen(true)}>Change password</button>
+    </>
+  );
+  return (
+    <>
+      <label>Current password<input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
+      <label>New password (8+ characters)<input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
+      {msg && <p className="error">{msg}</p>}
+      <div className="row-btns">
+        <button type="button" className="secondary" onClick={() => { setOpen(false); setMsg(''); }}>Cancel</button>
+        <button type="button" disabled={!current || next.length < 8} onClick={change}>Change password</button>
+      </div>
+    </>
   );
 }

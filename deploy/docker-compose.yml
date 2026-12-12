@@ -10,6 +10,7 @@ services:
     environment:
       TURN_URLS: turn:${TURN_DOMAIN}:3478?transport=udp,turn:${TURN_DOMAIN}:3478?transport=tcp
       STUN_URLS: stun:${TURN_DOMAIN}:3478
+      TRUST_PROXY: "1" # behind Caddy
     volumes: [natter-data:/data]
     restart: unless-stopped
 

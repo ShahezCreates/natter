@@ -18,6 +18,14 @@ services:
       # Free Postgres from Supabase for accounts only ("Session pooler" connection string)
       - key: DATABASE_URL
         sync: false
+      # The admin account (username and password). Set them in the dashboard, never in this file.
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Render sits behind one proxy: lets login rate limits see real IP addresses.
+      - key: TRUST_PROXY
+        value: "1"
       - key: MAX_UPLOAD_MB
         value: "50"
       # Free TURN relay for calls (Open Relay by Metered, no sign-up)

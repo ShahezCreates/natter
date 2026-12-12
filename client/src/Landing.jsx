@@ -6,7 +6,7 @@ const ANDROID_URL = 'https://github.com/ShahezCreates/natter/releases/tag/androi
 
 const STEPS = [
   {
-    tag: '01', title: 'Just your number.', text: 'No passwords. No codes. Type your Indian mobile number and you are chatting in seconds.',
+    tag: '01', title: 'Just a username.', text: 'No phone number. Pick a username and a password and you are chatting in seconds.',
     screen: 'login',
   },
   {
@@ -29,7 +29,7 @@ function PhoneScreen({ screen }) {
       <div className={`mock mock-login ${screen === 'login' ? 'on' : ''}`}>
         <img src="/icon.svg" alt="" width="54" />
         <Wordmark as="b" />
-        <div className="mock-input"><span>🇮🇳 +91</span> 98765 43210<i className="caret" /></div>
+        <div className="mock-input"><span>@</span> chai_lover<i className="caret" /></div>
         <div className="mock-btn">Continue</div>
       </div>
       <div className={`mock mock-privacy ${screen === 'privacy' ? 'on' : ''}`}>
@@ -138,7 +138,7 @@ export default function Landing() {
 
       <section className="final reveal">
         <h2>Ready to ping?</h2>
-        <p>Free. No sign-up forms. Just your number.</p>
+        <p>Free. No phone number. Just a username.</p>
         <div className="hero-cta">
           <a className="cta" href="/app">Open {APP_NAME}</a>
           <a className="ghost" href={ANDROID_URL}>Android app</a>

@@ -34,11 +34,11 @@ const base = `http://localhost:${server.address().port}`;
 after(() => rt.io.close());
 
 const post = (u, body, token) => realFetch(base + u, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) }).then((r) => r.json());
-const login = (phone) => post('/api/auth/login', { phone });
+const login = (username) => post('/api/auth/signup', { username, password: 'push-test-pass' });
 
 test('closed app gets a ringing push for calls and a push for messages', async () => {
-  const a = await login('9811100001');
-  const b = await login('9811100002');
+  const a = await login('push_a');
+  const b = await login('push_b');
   assert.ok((await post('/api/push/register', { token: 'device-b' }, b.token)).ok);
   const sa = connect(base, { auth: { token: a.token }, transports: ['websocket'] });
   await new Promise((r) => sa.on('connect', r));
