@@ -123,7 +123,7 @@ class CallManager {
     if (!this.focused) this.focusId = c.callId;
     this.changed();
     const kind = c.media === 'video' ? 'video' : 'voice';
-    notify(`${c.peer?.name || c.peer?.phone}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true });
+    notify(`${c.peer?.name || c.peer?.username}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true });
   }
 
   // mode: 'hold' (hold current call and answer) | 'end' (end current call and answer)

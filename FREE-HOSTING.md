@@ -5,7 +5,7 @@ Live app: **https://natter-ak2w.onrender.com** (story page at `/`, the app at `/
 | What | Service | What it stores |
 |---|---|---|
 | Runs the app and relays messages and calls | Render (free) | Nothing permanent |
-| Accounts (number, name, "about") and push tokens | Supabase Postgres (free) | No chats, no photos, no files |
+| Accounts (username, password hash, name, "about") and push tokens | Supabase Postgres (free) | No chats, no photos, no files |
 | Calls on difficult networks | Open Relay by Metered (free, 20 GB/month) | Nothing |
 
 **Where chats live:** on each phone or browser only (IndexedDB). The server passes messages and
@@ -14,14 +14,16 @@ files wait in a temporary folder until their phone collects them, then they're d
 not collected within 72 hours are deleted too). A server restart before collection loses them.
 Logging out or clearing the app's data removes your chats, because there's no copy anywhere else.
 
-**Login:** just a 10-digit Indian mobile number, no code. Anyone who types your number can sign
-in as you, so don't share anything sensitive.
+**Login:** a username and password. Accounts unused for 20 days are deleted, and only the admin
+can give a deleted username out again. The admin account comes from `ADMIN_USERNAME` and
+`ADMIN_PASSWORD` in Render (Dashboard → the service → *Environment*).
 
 ## Setup (already done)
 
 1. Supabase: an existing project works. pingd keeps its tables in a separate `natter` schema.
    Copy the **Session pooler** connection string (with your database password filled in).
-2. Render: New → Blueprint → the `natter` repo → paste `DATABASE_URL` → Apply.
+2. Render: New → Blueprint → the `natter` repo → paste `DATABASE_URL`, `ADMIN_USERNAME` and
+   `ADMIN_PASSWORD` → Apply. (Already deployed? Add the two admin variables under *Environment*.)
 3. Keep it awake: on [cron-job.org](https://cron-job.org), call
    `https://natter-ak2w.onrender.com/api/health` every 10 minutes.
 

@@ -1,6 +1,6 @@
 # pingd
 
-An original messaging and calling app for India: sign in with just your mobile number, chat one to one,
+An original messaging and calling app: sign in with a username and password (no phone number), chat one to one,
 send stickers, voice messages, photos, videos and any file, reply to or delete messages,
 and make HD voice and video calls.
 
@@ -27,10 +27,26 @@ npm start         # start on http://localhost:4000
 ```
 
 Open http://localhost:4000 in two different browsers (or one normal and one private window),
-sign in with two different numbers, and message or call between them.
+sign up with two different usernames, and message or call between them. Find people with
+the **+** button by typing their username.
 
-Until an SMS provider is set up the app runs in **test mode**: the 6-digit code is shown on the
-login screen and printed in the server log, so no SMS is sent.
+## Accounts and the admin
+
+* **Username and password.** Usernames are 3 to 20 letters, numbers, dots or underscores, and
+  ignore case (`Shahez` and `shahez` are the same). Passwords need 8+ characters and are stored
+  only as salted scrypt hashes. Wrong passwords are rate limited: 8 tries per username per
+  address, 40 tries per address, per 15 minutes; new sign-ups are limited to 5 per address per hour.
+* **Unused accounts are deleted.** An account nobody has signed in to or used for 20 days
+  (`INACTIVE_DAYS`) is deleted permanently, checked every hour. The admin account is never deleted.
+* **Deleted usernames are kept back.** Nobody can sign up with a deleted account's username. Only
+  the admin can give it to someone again (*Reallocate*) or free it for anyone.
+* **Admin screen.** Sign in as the admin and tap the shield next to your name: see every account
+  and how many days until it is deleted, create accounts, reset passwords, delete accounts, and
+  reallocate deleted usernames.
+* **Setting the admin.** Put `ADMIN_USERNAME` and `ADMIN_PASSWORD` in the server's environment
+  (`server/.env` locally, the Render dashboard's *Environment* tab, or `deploy/.env`). On every
+  start the server creates that account or makes it admin and sets its password to
+  `ADMIN_PASSWORD`, so change the password there, not in the app. Never commit it.
 
 ### Try it on your phone
 
@@ -82,21 +98,17 @@ Build locally instead: install Android Studio, then `cd client && npm run androi
 ## Free hosting (no card)
 
 See **[FREE-HOSTING.md](FREE-HOSTING.md)**: Render runs the app, Supabase keeps the database and
-files, Open Relay helps calls connect, and your own Android phone sends the SMS codes.
+files, and Open Relay helps calls connect.
 
 ## Going live on your own server
 
 `deploy/docker-compose.yml` runs everything on one Linux server: the app, automatic HTTPS (Caddy)
 and a TURN relay (coturn). See the comments at the top of that file.
 
-**SMS codes:** either the free [SMS Gateway for Android](https://sms-gate.app) app on your own phone
-(`SMS_GATEWAY_USER`, `SMS_GATEWAY_PASS`), or a paid [Twilio Verify](https://www.twilio.com/docs/verify)
-service (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`). Test mode turns off
-automatically when either is set.
+**Admin:** set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `deploy/.env` (see *Accounts and the admin*).
 
 **Database and files:** SQLite and local disk by default. Set `DATABASE_URL` for Postgres and
-`SUPABASE_URL` + `SUPABASE_SERVICE_KEY` to keep files in Supabase Storage. (Other providers like MessageBird, Vonage or Firebase Auth can be swapped in
-`server/src/otp.js`.)
+`SUPABASE_URL` + `SUPABASE_SERVICE_KEY` to keep files in Supabase Storage.
 
 **TURN server:** needed for good call reliability. Without it, calls connect directly between
 devices, which fails on some mobile networks and office Wi-Fi (roughly 1 in 5 calls). The compose
@@ -107,8 +119,8 @@ file includes coturn; set `TURN_SECRET` and open UDP 3478 and 49160-49200.
 ```
  Browser / installed web app (React)            Server (Node.js)
  ┌───────────────────────────────┐   HTTPS   ┌────────────────────────────┐
- │ Login: phone + one-time code  │ ────────▶ │ REST API (Express)         │
- │ Chats, stickers, attachments  │           │  /api/auth  OTP + JWT      │
+ │ Login: username + password    │ ────────▶ │ REST API (Express)         │
+ │ Chats, stickers, attachments  │           │  /api/auth  scrypt + JWT   │
  │ Call engine (WebRTC)          │ ◀──────▶  │  /api/upload  files        │
  └──────────────┬────────────────┘ WebSocket │ Socket.IO: messages,       │
                 │                            │  receipts, typing, presence│
@@ -120,7 +132,7 @@ file includes coturn; set `TURN_SECRET` and open UDP 3478 and 49160-49200.
 
 | Part | Where | Notes |
 |---|---|---|
-| Phone login | `server/src/otp.js`, `client/src/Login.jsx` | 6-digit code, 5 min expiry, 5 attempts, 30 s resend limit; JWT session for 90 days |
+| Accounts | `server/src/accounts.js`, `client/src/Login.jsx`, `client/src/Admin.jsx` | Username + password (scrypt), login rate limits, 20-day inactive cleanup, reserved usernames, admin screen; JWT session that ends on password change |
 | Messages | `server/src/realtime.js`, `client/src/store.js` | Sent ✓, delivered ✓✓, read (blue ✓✓), typing, online / last seen, offline delivery |
 | Replies and delete | `client/src/ChatView.jsx` | Tap a message to reply, copy, or delete it for everyone |
 | Voice messages | `client/src/Voice.jsx` | Tap the mic to record, then send or discard; plays inline with a seek bar |

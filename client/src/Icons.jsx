@@ -29,3 +29,4 @@ export const Reply = (p) => <I {...p} d={<path d="M9 17 4 12l5-5M20 18v-2a4 4 0 
 export const Copy = (p) => <I {...p} d={<><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>} />;
 export const Close = (p) => <I {...p} d={<path d="M18 6 6 18M6 6l12 12" />} />;
 export const Camera = (p) => <I {...p} d={<><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>} />;
+export const Shield = (p) => <I {...p} d={<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></>} />;

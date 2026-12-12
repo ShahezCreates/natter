@@ -30,7 +30,7 @@ export default function ChatView() {
       <main className="chat empty-state">
         <img src="/icon.svg" alt="" width="96" />
         <Wordmark as="h2" />
-        <p className="mono-line">$ pick a chat, or hit <b>+</b> to ping someone by their number</p>
+        <p className="mono-line">$ pick a chat, or hit <b>+</b> to ping someone by their username</p>
       </main>
     );
   }

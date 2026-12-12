@@ -6,7 +6,7 @@ import { APP_NAME, APP_TAGLINE } from './brand.js';
 import Wordmark from './Wordmark.jsx';
 
 const STORY = [
-  { emoji: '👋', cmd: 'auth --number', title: 'Just your number', text: 'No passwords, no codes. Type your mobile number and you are in.' },
+  { emoji: '👋', cmd: 'auth --user', title: 'Pick a username', text: 'No phone number needed. Choose a username and a password and you are in.' },
   { emoji: '🔒', cmd: 'store --local', title: 'Chats stay on your phone', text: 'Messages, photos and files are saved only on your device. Our server just passes them along.' },
   { emoji: '🎉', cmd: 'send --any', title: 'Say it your way', text: 'Stickers, voice notes, photos, videos and any file.' },
   { emoji: '📞', cmd: 'call --hd', title: 'Calls that never say busy', text: 'Crystal clear HD voice and video, with call waiting.' },
@@ -14,13 +14,17 @@ const STORY = [
 const CHIPS = ['ping!', 'ack ✓', 'brb ☕', '200 OK', 'typing…', 'chai? 🫖', 'gg', '<3'];
 
 export default function Login({ existing, onDone }) {
-  const [step, setStep] = useState(existing ? 'name' : 'phone');
-  const [number, setNumber] = useState('');
+  const [step, setStep] = useState(existing ? 'name' : 'auth');
+  const [mode, setMode] = useState('login'); // or 'signup'
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const digits = number.replace(/\D/g, '').slice(-10);
-  const valid = /^[6-9]\d{9}$/.test(digits);
+  const validName = /^[A-Za-z0-9_.]{3,20}$/.test(username);
+  const signup = mode === 'signup';
+  const ready = validName && (signup ? password.length >= 8 && password === confirmPw : password.length > 0);
 
   const run = (fn) => async (e) => {
     e.preventDefault();
@@ -30,7 +34,7 @@ export default function Login({ existing, onDone }) {
   };
 
   const login = run(async () => {
-    const res = await api('/api/auth/login', { method: 'POST', body: { phone: `+91${digits}` } });
+    const res = await api(signup ? '/api/auth/signup' : '/api/auth/login', { method: 'POST', body: { username, password, name: signup ? name : undefined } });
     setToken(res.token);
     if (res.user.name) return onDone(res.user);
     setStep('name');
@@ -49,7 +53,7 @@ export default function Login({ existing, onDone }) {
         <img className="login-logo" src="/icon.svg" alt="" width="64" height="64" />
         <Wordmark as="h1" />
         <p className="tagline">{APP_TAGLINE}</p>
-        {step === 'phone' && (
+        {step === 'auth' && (
           <>
             <div className="story" aria-label={`What ${APP_NAME} does`}>
               {STORY.map((s) => (
@@ -62,13 +66,29 @@ export default function Login({ existing, onDone }) {
               ))}
             </div>
             <form onSubmit={login}>
+              <div className="auth-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected={!signup} className={signup ? '' : 'on'} onClick={() => { setMode('login'); setError(''); }}>$ login</button>
+                <button type="button" role="tab" aria-selected={signup} className={signup ? 'on' : ''} onClick={() => { setMode('signup'); setError(''); }}>$ sign-up</button>
+              </div>
               <label className="phone-field">
-                <span className="prefix">🇮🇳 +91</span>
-                <input autoFocus inputMode="numeric" autoComplete="tel-national" placeholder="98765 43210" maxLength={14}
-                  value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d ]/g, ''))} aria-label="Mobile number" />
+                <span className="prefix">@</span>
+                <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" placeholder="username" maxLength={20}
+                  value={username} onChange={(e) => setUsername(e.target.value.replace(/[^A-Za-z0-9_.]/g, ''))} aria-label="Username" />
               </label>
-              {number && !valid && digits.length === 10 && <p className="error">Indian mobile numbers start with 6, 7, 8 or 9.</p>}
-              <button className="cta" disabled={busy || !valid}>{busy ? 'Connecting…' : 'Continue →'}</button>
+              {signup && username && !validName && <p className="hint">3 to 20 letters, numbers, dots or underscores.</p>}
+              <input className="text-input" type="password" autoComplete={signup ? 'new-password' : 'current-password'} placeholder="Password"
+                value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
+              {signup && (
+                <>
+                  <input className="text-input" type="password" autoComplete="new-password" placeholder="Password again"
+                    value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} aria-label="Password again" />
+                  {password && password.length < 8 && <p className="hint">At least 8 characters.</p>}
+                  {confirmPw && password !== confirmPw && <p className="hint">The passwords don't match.</p>}
+                  <input className="text-input" maxLength={50} placeholder="Your name (what people see)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Your name" />
+                  <p className="hint">Accounts unused for 20 days are deleted.</p>
+                </>
+              )}
+              <button className="cta" disabled={busy || !ready}>{busy ? 'Connecting…' : signup ? 'Create account →' : 'Log in →'}</button>
             </form>
           </>
         )}
@@ -80,7 +100,7 @@ export default function Login({ existing, onDone }) {
           </form>
         )}
         {error && <p className="error">{error}</p>}
-        {isNative && step === 'phone' && (
+        {isNative && step === 'auth' && (
           <button type="button" className="link" onClick={() => { localStorage.removeItem('natter.server'); location.reload(); }}>
             Server: {getServer().replace(/^https?:\/\//, '')} · change
           </button>

@@ -9,14 +9,19 @@ import { io as connect } from 'socket.io-client';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'natter-test-'));
 process.env.JWT_SECRET = 'test-secret';
 process.env.RING_TIMEOUT_MS = '3000';
+process.env.ADMIN_USERNAME = 'Boss';
+process.env.SIGNUPS_PER_HOUR = '100';
+process.env.ADMIN_PASSWORD = 'admin-test-password';
 const { createApp } = await import('../src/app.js');
 const { createRealtime } = await import('../src/realtime.js');
 const { db } = await import('../src/db.js');
+const accounts = await import('../src/accounts.js');
 
 let server, base, rt;
 const sockets = [];
 before(async () => {
-  server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id) }));
+  await accounts.seedAdmin();
+  server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id), disconnectUser: (id, o) => rt?.disconnectUser(id, o) }));
   rt = createRealtime(server);
   await new Promise((r) => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
@@ -33,9 +38,13 @@ function open(token) {
   sockets.push(socket);
   return new Promise((r) => socket.on('connect', () => r(socket)));
 }
-async function login(phone, name) {
-  const { status, data } = await post('/api/auth/login', { phone });
-  assert.equal(status, 200);
+const get = (url, token) => fetch(base + url, { headers: { authorization: `Bearer ${token}` } })
+  .then(async (r) => ({ status: r.status, data: await r.json() }));
+const del = (url, token) => fetch(base + url, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } })
+  .then(async (r) => ({ status: r.status, data: await r.json() }));
+async function login(username, name) {
+  const { status, data } = await post('/api/auth/signup', { username, password: `${username}-secret-pw` });
+  assert.equal(status, 201);
   await fetch(base + '/api/me', { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${data.token}` }, body: JSON.stringify({ name }) });
   return { ...data, socket: await open(data.token) };
 }
@@ -43,17 +52,42 @@ const once = (s, ev) => new Promise((r) => s.once(ev, r));
 const emit = (s, ev, data) => new Promise((r) => s.emit(ev, data, r));
 
 let alice, bob, carol;
-test('login with just an Indian mobile number', async () => {
-  alice = await login('98765 43210', 'Alice');
-  assert.equal(alice.user.phone, '+919876543210');
-  bob = await login('+91 9123456780', 'Bob');
-  carol = await login('09000000001', 'Carol');
-  assert.equal(carol.user.phone, '+919000000001');
-  const again = await post('/api/auth/login', { phone: '+919876543210' });
-  assert.equal(again.data.user.id, alice.user.id, 'same number, same account');
-  for (const bad of ['12345', '5123456789', '+14155550123', '98765']) {
-    assert.equal((await post('/api/auth/login', { phone: bad })).status, 400, bad);
+test('sign up and log in with a username and password', async () => {
+  alice = await login('Alice', 'Alice');
+  assert.equal(alice.user.username, 'Alice');
+  assert.equal(alice.user.phone, undefined);
+  bob = await login('bob_1', 'Bob');
+  carol = await login('carol.c', 'Carol');
+
+  const again = await post('/api/auth/login', { username: 'alice', password: 'Alice-secret-pw' });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.user.id, alice.user.id, 'usernames ignore case');
+  assert.equal((await post('/api/auth/login', { username: 'Alice', password: 'wrong-password' })).status, 401);
+  assert.equal((await post('/api/auth/login', { username: 'nobody_here', password: 'whatever1' })).status, 401);
+  assert.equal((await post('/api/auth/signup', { username: 'ALICE', password: 'another-pass' })).status, 409, 'taken');
+  for (const bad of ['ab', 'has space', 'way_too_long_username_123', 'émoji', '']) {
+    assert.equal((await post('/api/auth/signup', { username: bad, password: 'good-password' })).status, 400, bad);
   }
+  assert.equal((await post('/api/auth/signup', { username: 'shortpw', password: '1234567' })).status, 400);
+
+  const row = await db.get('SELECT password_hash FROM users WHERE id = ?', alice.user.id);
+  assert.match(row.password_hash, /^scrypt\$/);
+  assert.ok(!row.password_hash.includes('Alice-secret-pw'));
+});
+
+test('find people by username', async () => {
+  const found = await get('/api/users/lookup?username=@BOB_1', alice.token);
+  assert.equal(found.status, 200);
+  assert.equal(found.data.id, bob.user.id);
+  assert.equal((await get('/api/users/lookup?username=ghost_user', alice.token)).status, 404);
+});
+
+test('too many wrong passwords are rate limited', async () => {
+  await post('/api/auth/signup', { username: 'target', password: 'target-password' });
+  let last;
+  for (let i = 0; i < 9; i++) last = await post('/api/auth/login', { username: 'target', password: `nope-${i}-pass` });
+  assert.equal(last.status, 429);
+  assert.equal((await post('/api/auth/login', { username: 'target', password: 'target-password' })).status, 429, 'even the right password waits');
 });
 
 test('messages are relayed, never stored on the server', async () => {
@@ -71,7 +105,7 @@ test('messages are relayed, never stored on the server', async () => {
   bob.socket.emit('message:read', { chatWith: alice.user.id, ids: ['m1'] });
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
-  assert.deepEqual(tables.sort(), ['push_tokens', 'users']);
+  assert.deepEqual(tables.sort(), ['push_tokens', 'reserved_usernames', 'users']);
 });
 
 test('offline phone gets queued messages on reconnect, then the queue is gone', async () => {
@@ -149,4 +183,61 @@ test('unanswered call times out as missed, never busy', async () => {
   await emit(alice.socket, 'call:invite', { to: carol.user.id, media: 'audio' });
   assert.equal((await ended).reason, 'no-answer');
   assert.equal((await log).meta.status, 'missed');
+});
+
+test('admin: list, reset a password, delete, and reallocate a username', async () => {
+  assert.equal((await get('/api/admin/users', alice.token)).status, 403, 'not for normal users');
+  const { data: boss } = await post('/api/auth/login', { username: 'boss', password: 'admin-test-password' });
+  assert.equal(boss.user.isAdmin, true);
+  const list = await get('/api/admin/users', boss.token);
+  assert.equal(list.status, 200);
+  assert.equal(list.data.inactiveDays, 20);
+  const carolRow = list.data.users.find((u) => u.username === 'carol.c');
+  assert.ok(carolRow.deletesAt > Date.now() + 19 * 86400e3);
+
+  // Reset Carol's password: her old token stops working.
+  assert.equal((await post(`/api/admin/users/${carol.user.id}/password`, { password: 'carol-new-pass' }, boss.token)).status, 200);
+  assert.equal((await get('/api/me', carol.token)).status, 401);
+  assert.equal((await post('/api/auth/login', { username: 'carol.c', password: 'carol-new-pass' })).status, 200);
+
+  // Delete Carol: the username is kept back from sign-up.
+  assert.equal((await del(`/api/admin/users/${carol.user.id}`, boss.token)).status, 200);
+  assert.equal((await post('/api/auth/login', { username: 'carol.c', password: 'carol-new-pass' })).status, 401);
+  const taken = await post('/api/auth/signup', { username: 'Carol.C', password: 'grab-the-name' });
+  assert.equal(taken.status, 409);
+  assert.match(taken.data.error, /admin/);
+  assert.equal((await del(`/api/admin/users/${boss.user.id}`, boss.token)).status, 400, 'admin is never deleted');
+
+  // Only the admin can give it out again.
+  const realloc = await post('/api/admin/users', { username: 'carol.c', password: 'welcome-back-1', name: 'Carol' }, boss.token);
+  assert.equal(realloc.status, 201);
+  assert.equal((await post('/api/auth/login', { username: 'carol.c', password: 'welcome-back-1' })).status, 200);
+  assert.equal((await get('/api/admin/users', boss.token)).data.reserved.length, 0);
+});
+
+test('accounts inactive for more than 20 days are deleted, admin is kept', async () => {
+  const day = 86400e3;
+  const { data: dora } = await post('/api/auth/signup', { username: 'dora', password: 'dora-password' });
+  await db.run('UPDATE users SET last_active = ? WHERE id = ?', Date.now() - 21 * day, dora.user.id);
+  await db.run('UPDATE users SET last_active = ? WHERE id = ?', Date.now() - 19 * day, bob.user.id);
+  await db.run("UPDATE users SET last_active = ? WHERE username_key = 'boss'", Date.now() - 400 * day);
+  const deleted = await accounts.deleteInactiveAccounts();
+  assert.deepEqual(deleted, ['dora']);
+  assert.equal((await get('/api/me', dora.token)).status, 401);
+  assert.equal((await get('/api/me', bob.token)).status, 200, '19 days is still fine');
+  assert.ok(await db.get("SELECT id FROM users WHERE username_key = 'boss'"));
+  assert.equal((await post('/api/auth/signup', { username: 'dora', password: 'dora-password' })).status, 409);
+});
+
+test('an old phone-number database is reset to the new accounts', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'natter-legacy-')), 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE users (id TEXT PRIMARY KEY, phone TEXT UNIQUE NOT NULL, name TEXT, created_at BIGINT); INSERT INTO users VALUES ('u1', '+919876543210', 'Old', 0);");
+  old.close();
+  const { execFileSync } = await import('node:child_process');
+  const out = execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e',
+    "const { db } = await import(process.argv[1]); console.log(JSON.stringify(await db.all('SELECT * FROM users')));",
+    new URL('../src/db.js', import.meta.url).href], { env: { ...process.env, DB_PATH: file } }).toString();
+  assert.match(out, /\[\]\s*$/);
 });

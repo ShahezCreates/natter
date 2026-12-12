@@ -1,4 +1,4 @@
-// Database (accounts and push tokens only; chats and files are never stored):
+// Database (accounts, reserved usernames and push tokens only; chats and files are never stored):
 // SQLite on local disk by default, or Postgres when DATABASE_URL is
 // set (for free hosts like Render whose disk is wiped on restart, e.g. with a
 // free Supabase or Neon database). Queries are written once with `?`
@@ -10,26 +10,49 @@ import { config } from './config.js';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
-  phone TEXT UNIQUE NOT NULL,
+  username TEXT NOT NULL,
+  username_key TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  token_version INTEGER NOT NULL DEFAULT 0,
   name TEXT NOT NULL DEFAULT '',
   about TEXT NOT NULL DEFAULT '',
   avatar_url TEXT,
   created_at BIGINT NOT NULL,
+  last_active BIGINT NOT NULL,
   last_seen BIGINT
 );
 CREATE TABLE IF NOT EXISTS push_tokens (
   token TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   platform TEXT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reserved_usernames (
+  username_key TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  reserved_at BIGINT NOT NULL
+);
 `;
+
+// Accounts used to be phone numbers with no password. Those can't be carried
+// over to username + password, so an old database is reset once: the old
+// accounts and push tokens are dropped and everyone signs up again.
+const LEGACY_DROP = 'DROP TABLE IF EXISTS push_tokens; DROP TABLE IF EXISTS users;';
+async function isLegacy(probe) {
+  try { await probe('SELECT phone FROM users LIMIT 1'); return true; } catch { return false; }
+}
+function warnReset() {
+  console.warn('[db] found phone-number accounts from an older version: removed them. Everyone signs up again with a username and password.');
+}
 
 async function sqliteBackend() {
   const { DatabaseSync } = await import('node:sqlite');
   fs.mkdirSync(config.dataDir, { recursive: true });
   const d = new DatabaseSync(process.env.DB_PATH || path.join(config.dataDir, 'natter.db'));
   d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  if (await isLegacy(async (q) => d.prepare(q).get())) { d.exec(LEGACY_DROP); warnReset(); }
   d.exec(SCHEMA);
   const plain = (r) => (r ? { ...r } : r);
   return {
@@ -63,6 +86,7 @@ async function postgresBackend(url) {
     }
   }
   await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`);
+  if (await isLegacy((q) => query(q))) { await query(LEGACY_DROP); warnReset(); }
   await query(SCHEMA);
   const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
   return {
@@ -89,7 +113,7 @@ export function rowToMessage(r) {
 
 export function rowToUser(r) {
   if (!r) return null;
-  return { id: r.id, phone: r.phone, name: r.name, about: r.about, avatarUrl: r.avatar_url, lastSeen: r.last_seen };
+  return { id: r.id, username: r.username, name: r.name, about: r.about, avatarUrl: r.avatar_url, lastSeen: r.last_seen };
 }
 
 export const getUser = async (id) => rowToUser(await db.get('SELECT * FROM users WHERE id = ?', id));

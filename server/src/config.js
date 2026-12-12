@@ -17,6 +17,14 @@ export const config = {
   maxUploadMb: Number(env.MAX_UPLOAD_MB || 50),
   ringTimeoutMs: Number(env.RING_TIMEOUT_MS || 45000),
   corsOrigin: env.CORS_ORIGIN || true,
+  // Accounts not used for this many days are deleted permanently (admins never are).
+  inactiveDays: Number(env.INACTIVE_DAYS || 20),
+  signupsPerHour: Number(env.SIGNUPS_PER_HOUR || 5),
+  // The admin account. Set these in the server's environment, never in code.
+  admin: { username: env.ADMIN_USERNAME || '', password: env.ADMIN_PASSWORD || '' },
+  // Behind a reverse proxy (Render, Caddy), the number of proxies in front, so
+  // login rate limits see each visitor's real IP address.
+  trustProxy: env.TRUST_PROXY === undefined ? 'loopback' : (/^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY),
 };
 
 if (!env.JWT_SECRET) {

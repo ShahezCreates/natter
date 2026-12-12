@@ -34,7 +34,7 @@ export const getFileBlob = (fileId) => (db ? db.get('files', fileId) : Promise.r
 
 // ----- local storage of messages -----
 function rebuildChat(s, peer, list) {
-  const prev = s.chats[peer] || { user: { id: peer, name: '', phone: '' }, unread: 0 };
+  const prev = s.chats[peer] || { user: { id: peer, name: '', username: '' }, unread: 0 };
   const lastMessage = list[list.length - 1] || null;
   const unread = list.filter((m) => m.from === peer && !m.readAt && m.type !== 'call').length;
   return { ...prev, lastMessage, unread };
@@ -151,6 +151,11 @@ export async function connect(me) {
   socket.on('connect', () => set({ connected: true }));
   socket.on('disconnect', () => set({ connected: false }));
   socket.on('connect_error', (e) => { if (e.message === 'unauthorized') logout(); });
+  // Password reset or account deleted by the admin: back to the login screen.
+  socket.on('session:ended', ({ reason } = {}) => {
+    if (reason === 'deleted') alert('Your account was deleted. Ask the admin if you need it back.');
+    logout();
+  });
 
   socket.on('sync', async (items, ack) => {
     const received = [];
