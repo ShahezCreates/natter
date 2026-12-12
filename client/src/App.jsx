@@ -9,6 +9,7 @@ import { isNative, getServer } from './native.js';
 import Sidebar from './Sidebar.jsx';
 import ChatView from './ChatView.jsx';
 import CallOverlay from './CallOverlay.jsx';
+import Wordmark from './Wordmark.jsx';
 
 const ME_KEY = 'natter.me';
 const cachedMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY)); } catch { return null; } };
@@ -42,7 +43,7 @@ export default function App() {
   }
 
   if (needsServer) return <ServerSetup onDone={() => setNeedsServer(false)} />;
-  if (loading) return <div className="splash"><img src="/icon.svg" alt="" /><b>Natter</b></div>;
+  if (loading) return <div className="splash"><img src="/icon.svg" alt="" /><Wordmark as="b" /></div>;
   if (!me?.name) return <Login existing={me} onDone={start} />;
   return (
     <div className={`app ${activeChat ? 'has-chat' : ''}`}>

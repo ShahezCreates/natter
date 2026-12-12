@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { APP_NAME } from './brand.js';
+import Wordmark from './Wordmark.jsx';
 
 const ANDROID_URL = 'https://github.com/ShahezCreates/natter/releases/tag/android-latest';
 
@@ -26,7 +28,7 @@ function PhoneScreen({ screen }) {
     <div className="mock-screens">
       <div className={`mock mock-login ${screen === 'login' ? 'on' : ''}`}>
         <img src="/icon.svg" alt="" width="54" />
-        <b>Natter</b>
+        <Wordmark as="b" />
         <div className="mock-input"><span>🇮🇳 +91</span> 98765 43210<i className="caret" /></div>
         <div className="mock-btn">Continue</div>
       </div>
@@ -57,7 +59,7 @@ export default function Landing() {
   const stepRefs = useRef([]);
 
   useEffect(() => {
-    document.title = 'Natter · Chat and call, privately';
+    document.title = `${APP_NAME} · chat and call, privately`;
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) if (e.isIntersecting) setActive(Number(e.target.dataset.i));
     }, { rootMargin: '-45% 0px -45% 0px' });
@@ -77,13 +79,13 @@ export default function Landing() {
     <div className="landing">
       <div className="progress" />
       <nav className="lnav">
-        <a href="/" className="brand"><img src="/icon.svg" alt="" width="32" /> Natter</a>
-        <a className="cta small" href="/app">Open Natter</a>
+        <a href="/" className="brand"><img src="/icon.svg" alt="" width="32" /> <Wordmark caret={false} /></a>
+        <a className="cta small" href="/app">Open {APP_NAME}</a>
       </nav>
 
       <header className="hero">
         <div className="blobs" aria-hidden="true"><i /><i /><i /></div>
-        <p className="eyebrow">Made for India 🇮🇳</p>
+        <p className="eyebrow"><span className="led" /> made in India 🇮🇳 · v1 is live</p>
         <h1>Talk like you're<br /><span className="grad">in the same room.</span></h1>
         <p className="lead">Chats, stickers, voice notes and HD calls. Your messages live on your phone, not on our servers.</p>
         <div className="hero-cta">
@@ -135,14 +137,14 @@ export default function Landing() {
       </section>
 
       <section className="final reveal">
-        <h2>Ready to natter?</h2>
+        <h2>Ready to ping?</h2>
         <p>Free. No sign-up forms. Just your number.</p>
         <div className="hero-cta">
-          <a className="cta" href="/app">Open Natter</a>
+          <a className="cta" href="/app">Open {APP_NAME}</a>
           <a className="ghost" href={ANDROID_URL}>Android app</a>
         </div>
       </section>
-      <footer className="lfoot">Natter · chats stay on your device</footer>
+      <footer className="lfoot">{APP_NAME} · chats stay on your device · <code>exit 0</code></footer>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 {
-  "name": "Natter",
-  "short_name": "Natter",
+  "name": "pingd",
+  "short_name": "pingd",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0d0a1c",
-  "theme_color": "#7c3aed",
+  "background_color": "#17151f",
+  "theme_color": "#17151f",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
 }

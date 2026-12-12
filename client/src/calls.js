@@ -1,3 +1,4 @@
+import { APP_NAME } from './brand.js';
 // Call engine: WebRTC peer connections, signaling over Socket.IO, hold and
 // call waiting. Several calls can exist at once: one active, others on hold
 // or ringing as "call waiting".
@@ -140,7 +141,7 @@ class CallManager {
       localStream = await this.getMedia(call.media === 'video' && video ? 'video' : 'audio');
     } catch {
       this.decline(callId);
-      alert('Natter needs microphone access to answer calls.');
+      alert(`${APP_NAME} needs microphone access to answer calls.`);
       return;
     }
     const res = await new Promise((r) => this.socket.timeout(10000).emit('call:accept', { callId }, (err, x) => r(err ? { error: 'Network error' } : x)));

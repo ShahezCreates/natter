@@ -1,5 +1,5 @@
 {
-  "name": "natter-client",
+  "name": "pingd-client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,6 +13,8 @@
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.0.0",
     "@capacitor/push-notifications": "^9.0.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "socket.io-client": "^4.8.1"

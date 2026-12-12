@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api } from './api.js';
 import { useStore, openChat, logout, previewOf, updateProfile } from './store.js';
 import Avatar from './Avatar.jsx';
+import Wordmark from './Wordmark.jsx';
+import { APP_NAME } from './brand.js';
 import { displayName, timeLabel } from './util.js';
 import { Plus, Logout, Check } from './Icons.jsx';
 
@@ -31,6 +33,10 @@ export default function Sidebar() {
 
   return (
     <aside className="sidebar">
+      <div className="side-brand">
+        <Wordmark caret={false} />
+        <span className={`daemon ${connected ? 'up' : ''}`}>{connected ? 'running' : 'starting…'}</span>
+      </div>
       <header className="side-head">
         <button className="me-btn" onClick={() => setEditing((e) => !e)} title="Edit profile">
           <Avatar user={me} size={42} />
@@ -39,7 +45,7 @@ export default function Sidebar() {
             <small>{connected ? me.about || me.phone : 'Connecting…'}</small>
           </div>
         </button>
-        <button className="icon-btn light" title="Log out" onClick={() => confirm('Log out of Natter? Your chats stay saved on this device.') && logout()}><Logout /></button>
+        <button className="icon-btn light" title="Log out" onClick={() => confirm(`Log out of ${APP_NAME}? Your chats stay saved on this device.`) && logout()}><Logout /></button>
       </header>
       {editing && <Profile me={me} onClose={() => setEditing(false)} />}
       {adding && (
@@ -99,7 +105,7 @@ function Profile({ me, onClose }) {
     <form className="profile pop" onSubmit={save}>
       <Avatar user={{ ...me, name }} size={84} />
       <label>Name<input value={name} maxLength={50} onChange={(e) => setName(e.target.value)} /></label>
-      <label>About<input value={about} maxLength={140} placeholder="Hey there! I'm on Natter." onChange={(e) => setAbout(e.target.value)} /></label>
+      <label>About<input value={about} maxLength={140} placeholder={`Hey there! I'm on ${APP_NAME}.`} onChange={(e) => setAbout(e.target.value)} /></label>
       <small className="muted">{me.phone} · chats are saved only on this device</small>
       <div className="row-btns">
         <button type="button" className="secondary" onClick={onClose}>Cancel</button>
