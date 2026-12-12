@@ -4,6 +4,7 @@ import { useLocalFile } from './files.js';
 import { VoiceRecorder, VoicePlayer } from './Voice.jsx';
 import { calls } from './calls.js';
 import Avatar from './Avatar.jsx';
+import Wordmark from './Wordmark.jsx';
 import { stickerPacks, stickerSrc, customStickers, addCustomSticker, stickerFromImage, emojis } from './stickers.js';
 import { displayName, clock, dayLabel, lastSeenLabel, fileSize, duration } from './util.js';
 import { Phone, Video, Send, Clip, Smile, Back, Download, FileIcon, Check, Plus, Mic, Reply, Copy, Trash, Close } from './Icons.jsx';
@@ -28,8 +29,8 @@ export default function ChatView() {
     return (
       <main className="chat empty-state">
         <img src="/icon.svg" alt="" width="96" />
-        <h2>Natter</h2>
-        <p>Pick a chat, or tap + to message someone by their phone number.</p>
+        <Wordmark as="h2" />
+        <p className="mono-line">$ pick a chat, or hit <b>+</b> to ping someone by their number</p>
       </main>
     );
   }

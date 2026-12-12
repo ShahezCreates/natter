@@ -1,4 +1,4 @@
-# Natter
+# pingd
 
 An original messaging and calling app for India: sign in with just your mobile number, chat one to one,
 send stickers, voice messages, photos, videos and any file, reply to or delete messages,
@@ -7,6 +7,14 @@ and make HD voice and video calls.
 **Calls never show "busy".** If someone calls you while you're already on a call, they hear
 normal ringing, and you get a *call waiting* alert where you can **Hold & answer**, **End & answer**
 or **Decline**. You can then **Swap** between the two calls, like on a phone.
+
+## Look and feel
+
+The design is "terminal meets chai": chai-cream and ink surfaces, lime as the one loud colour,
+masala orange for alerts, sticker-style bubbles with hard offset shadows that squash when you tap
+them, Space Grotesk for text and JetBrains Mono for the machine-y bits (timestamps, status,
+the blinking-caret wordmark). It follows your phone's light or dark mode. The name lives in
+`client/src/brand.js`; colours are CSS variables at the top of `client/src/styles.css`.
 
 ## Run it on your computer (5 minutes)
 
@@ -52,7 +60,7 @@ app is closed**.
 
 **Getting the APK:** every push to `main` builds it on GitHub (Actions → *Android APK*) and
 publishes it as the `android-latest` release. Open the release on your phone, download
-`natter.apk`, and allow installing from your browser when Android asks. Each new build installs
+`pingd.apk`, and allow installing from your browser when Android asks. Each new build installs
 over the old one.
 
 On first launch the app asks for your server address, such as the `https://…trycloudflare.com`

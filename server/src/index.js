@@ -9,6 +9,6 @@ const server = http.createServer(app);
 realtime = createRealtime(server);
 
 server.listen(config.port, () => {
-  console.log(`Natter server on http://localhost:${config.port}`);
+  console.log(`pingd server on http://localhost:${config.port}`);
   if (!config.turn.urls.length) console.log('[turn] no TURN server configured: calls may fail between some networks. See README.');
 });

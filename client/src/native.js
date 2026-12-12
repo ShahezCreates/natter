@@ -1,3 +1,4 @@
+import { APP_NAME } from './brand.js';
 // Bits that differ between the web app and the Android app (Capacitor).
 import { Capacitor } from '@capacitor/core';
 
@@ -16,7 +17,7 @@ export async function checkServer(url) {
   const clean = url.trim().replace(/\/+$/, '');
   const withScheme = /^https?:\/\//.test(clean) ? clean : `https://${clean}`;
   const res = await fetch(`${withScheme}/api/health`).catch(() => null);
-  if (!res?.ok) throw new Error(`Couldn't reach a Natter server at ${withScheme}`);
+  if (!res?.ok) throw new Error(`Couldn't reach a ${APP_NAME} server at ${withScheme}`);
   return withScheme;
 }
 

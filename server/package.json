@@ -1,5 +1,5 @@
 {
-  "name": "natter-server",
+  "name": "pingd-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",

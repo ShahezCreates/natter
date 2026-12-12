@@ -2,13 +2,16 @@ import { useState } from 'react';
 import { api, setToken } from './api.js';
 import { unlockAudio } from './sounds.js';
 import { isNative, getServer } from './native.js';
+import { APP_NAME, APP_TAGLINE } from './brand.js';
+import Wordmark from './Wordmark.jsx';
 
 const STORY = [
-  { emoji: '👋', title: 'Just your number', text: 'No passwords, no codes. Type your mobile number and you are in.' },
-  { emoji: '🔒', title: 'Chats stay on your phone', text: 'Messages, photos and files are saved only on your device. Our server just passes them along.' },
-  { emoji: '🎉', title: 'Say it your way', text: 'Stickers, voice notes, photos, videos and any file.' },
-  { emoji: '📞', title: 'Calls that never say busy', text: 'Crystal clear HD voice and video, with call waiting.' },
+  { emoji: '👋', cmd: 'auth --number', title: 'Just your number', text: 'No passwords, no codes. Type your mobile number and you are in.' },
+  { emoji: '🔒', cmd: 'store --local', title: 'Chats stay on your phone', text: 'Messages, photos and files are saved only on your device. Our server just passes them along.' },
+  { emoji: '🎉', cmd: 'send --any', title: 'Say it your way', text: 'Stickers, voice notes, photos, videos and any file.' },
+  { emoji: '📞', cmd: 'call --hd', title: 'Calls that never say busy', text: 'Crystal clear HD voice and video, with call waiting.' },
 ];
+const CHIPS = ['ping!', 'ack ✓', 'brb ☕', '200 OK', 'typing…', 'chai? 🫖', 'gg', '<3'];
 
 export default function Login({ existing, onDone }) {
   const [step, setStep] = useState(existing ? 'name' : 'phone');
@@ -38,15 +41,20 @@ export default function Login({ existing, onDone }) {
 
   return (
     <div className="login">
-      <div className="blobs" aria-hidden="true"><i /><i /><i /></div>
+      <div className="chips" aria-hidden="true">
+        {CHIPS.map((c, i) => <span key={c} style={{ '--i': i }}>{c}</span>)}
+      </div>
       <div className="login-card">
+        <div className="term-bar" aria-hidden="true"><i /><i /><i /><span>~/{APP_NAME} — login</span></div>
         <img className="login-logo" src="/icon.svg" alt="" width="64" height="64" />
-        <h1>Natter</h1>
+        <Wordmark as="h1" />
+        <p className="tagline">{APP_TAGLINE}</p>
         {step === 'phone' && (
           <>
-            <div className="story" aria-label="What Natter does">
+            <div className="story" aria-label={`What ${APP_NAME} does`}>
               {STORY.map((s) => (
                 <article key={s.title} className="story-card">
+                  <code>$ {APP_NAME} {s.cmd}</code>
                   <span className="story-emoji">{s.emoji}</span>
                   <b>{s.title}</b>
                   <p>{s.text}</p>
@@ -60,13 +68,13 @@ export default function Login({ existing, onDone }) {
                   value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d ]/g, ''))} aria-label="Mobile number" />
               </label>
               {number && !valid && digits.length === 10 && <p className="error">Indian mobile numbers start with 6, 7, 8 or 9.</p>}
-              <button className="cta" disabled={busy || !valid}>{busy ? 'Opening…' : 'Continue'}</button>
+              <button className="cta" disabled={busy || !valid}>{busy ? 'Connecting…' : 'Continue →'}</button>
             </form>
           </>
         )}
         {step === 'name' && (
           <form onSubmit={saveName}>
-            <p>Welcome! What should people see as your name?</p>
+            <p className="prompt">Welcome! What should people see as your name?</p>
             <input className="text-input" autoFocus maxLength={50} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
             <button className="cta" disabled={busy || !name.trim()}>Let's go</button>
           </form>

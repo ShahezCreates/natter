@@ -1,4 +1,4 @@
-# Natter online for free (no card)
+# pingd online for free (no card)
 
 Live app: **https://natter-ak2w.onrender.com** (story page at `/`, the app at `/app`).
 
@@ -19,7 +19,7 @@ in as you, so don't share anything sensitive.
 
 ## Setup (already done)
 
-1. Supabase: an existing project works. Natter keeps its tables in a separate `natter` schema.
+1. Supabase: an existing project works. pingd keeps its tables in a separate `natter` schema.
    Copy the **Session pooler** connection string (with your database password filled in).
 2. Render: New → Blueprint → the `natter` repo → paste `DATABASE_URL` → Apply.
 3. Keep it awake: on [cron-job.org](https://cron-job.org), call

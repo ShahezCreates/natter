@@ -1,6 +1,6 @@
 {
   "appId": "app.natter.chat",
-  "appName": "Natter",
+  "appName": "pingd",
   "webDir": "dist",
   "android": {
     "allowMixedContent": true

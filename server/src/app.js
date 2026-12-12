@@ -83,7 +83,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {} }
     const phone = normalizeIndianPhone(String(req.query.phone || ''));
     if (!phone) return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number' });
     const user = await db.get('SELECT * FROM users WHERE phone = ?', phone);
-    if (!user) return res.status(404).json({ error: 'That number is not on Natter yet. Invite them!' });
+    if (!user) return res.status(404).json({ error: 'That number is not on pingd yet. Invite them!' });
     res.json({ ...rowToUser(user), online: isOnline(user.id) });
   }));
   app.get('/api/users/:id', auth, wrap(async (req, res) => {
