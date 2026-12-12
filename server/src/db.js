@@ -38,8 +38,12 @@ CREATE TABLE IF NOT EXISTS reserved_usernames (
 
 // Accounts used to be phone numbers with no password. Those can't be carried
 // over to username + password, so an old database is reset once: the old
-// accounts and push tokens are dropped and everyone signs up again.
-const LEGACY_DROP = 'DROP TABLE IF EXISTS push_tokens; DROP TABLE IF EXISTS users;';
+// accounts, push tokens and the tables older versions kept (messages, login
+// codes) are dropped and everyone signs up again. The children go first, since
+// they point at users and would otherwise block dropping it.
+const LEGACY_TABLES = ['push_tokens', 'messages', 'otps', 'users'];
+const LEGACY_DROP = LEGACY_TABLES.map((t) => `DROP TABLE IF EXISTS ${t};`).join(' ');
+const LEGACY_DROP_PG = LEGACY_TABLES.map((t) => `DROP TABLE IF EXISTS ${t} CASCADE;`).join(' ');
 async function isLegacy(probe) {
   try { await probe('SELECT phone FROM users LIMIT 1'); return true; } catch { return false; }
 }
@@ -86,7 +90,7 @@ async function postgresBackend(url) {
     }
   }
   await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`);
-  if (await isLegacy((q) => query(q))) { await query(LEGACY_DROP); warnReset(); }
+  if (await isLegacy((q) => query(q))) { await query(LEGACY_DROP_PG); warnReset(); }
   await query(SCHEMA);
   const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
   return {
