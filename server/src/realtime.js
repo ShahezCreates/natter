@@ -166,6 +166,25 @@ export function createRealtime(httpServer) {
       ack({ ok: true });
     });
 
+    // Reactions and edits travel the same way as deletes: straight to the
+    // other phone (and my other devices), which update their own copy.
+    socket.on('message:react', ({ id, to, emoji } = {}, ack = () => {}) => {
+      if (!id || !to) return ack({ error: 'Cannot react' });
+      const e = typeof emoji === 'string' ? [...emoji].slice(0, 8).join('') : '';
+      const update = { id: String(id), from: me, to: String(to), type: 'reaction', emoji: e };
+      deliver(String(to), 'message:update', update);
+      socket.to(room(me)).emit('message:update', update);
+      ack({ ok: true });
+    });
+    socket.on('message:edit', ({ id, to, body } = {}, ack = () => {}) => {
+      const text = String(body || '').slice(0, 10000);
+      if (!id || !to || !text.trim()) return ack({ error: 'Cannot edit' });
+      const update = { id: String(id), from: me, to: String(to), type: 'edited', body: text, editedAt: Date.now() };
+      deliver(String(to), 'message:update', update);
+      socket.to(room(me)).emit('message:update', update);
+      ack({ ok: true, editedAt: update.editedAt });
+    });
+
     socket.on('typing', ({ to } = {}) => io.to(room(String(to))).emit('typing', { from: me }));
     socket.on('presence:get', ({ userIds } = {}, ack = () => {}) => {
       const out = {};
@@ -289,5 +308,11 @@ export function createRealtime(httpServer) {
     return true;
   }
 
-  return { io, isOnline, deliver, disconnectUser, declineCall };
+  // A new photo, name or "about" line: tell everyone who is online, so their
+  // chat lists update straight away (others get it next time they open the app).
+  function profileChanged(user) {
+    if (user) io.emit('profile', user);
+  }
+
+  return { io, isOnline, deliver, disconnectUser, declineCall, profileChanged };
 }

@@ -43,7 +43,9 @@ function rebuildChat(s, peer, list) {
 
 async function saveMessage(m) {
   const peer = peerOf(m);
-  const local = { ...m, peer };
+  // Keep what only this device knows (stars, reactions, edits) when a message is saved again.
+  const existing = (state.messages[peer] || []).find((x) => x.id === m.id);
+  const local = { ...existing, ...m, peer };
   await db.put('messages', local);
   set((s) => {
     const list = [...(s.messages[peer] || [])];
@@ -113,6 +115,16 @@ async function applyEvent(event, payload) {
       ...m, deliveredAt: m.deliveredAt || deliveredAt || null, readAt: m.readAt || readAt || null, pending: false,
     }));
   }
+  if (event === 'message:update' && payload.type === 'reaction') {
+    const peer = payload.from === state.me.id ? payload.to : payload.from;
+    return patchMessages(peer, [payload.id], (m) => withReaction(m, payload.from, payload.emoji));
+  }
+  if (event === 'message:update' && payload.type === 'edited') {
+    const peer = payload.from === state.me.id ? payload.to : payload.from;
+    const target = (state.messages[peer] || []).find((m) => m.id === payload.id);
+    if (!target || target.from !== payload.from || target.type !== 'text') return null; // only the sender can edit
+    return patchMessages(peer, [payload.id], (m) => ({ ...m, body: payload.body, editedAt: payload.editedAt }));
+  }
   if (event === 'message:update' && payload.type === 'deleted') {
     const peer = payload.from === state.me.id ? payload.to : payload.from;
     const target = (state.messages[peer] || []).find((m) => m.id === payload.id);
@@ -178,6 +190,19 @@ export async function connect(me) {
     online: { ...s.online, [userId]: online },
     chats: s.chats[userId] && lastSeen ? { ...s.chats, [userId]: { ...s.chats[userId], user: { ...s.chats[userId].user, lastSeen } } } : s.chats,
   })));
+  // A friend changed their photo, name or "about" line.
+  socket.on('profile', (user) => {
+    if (!user?.id) return;
+    if (user.id === state.me.id) {
+      const me = { ...state.me, ...user };
+      localStorage.setItem('natter.me', JSON.stringify(me));
+      return set({ me });
+    }
+    if (!state.chats[user.id]) return;
+    const merged = { ...state.chats[user.id].user, ...user };
+    db.put('contacts', merged).catch(() => {});
+    set((s) => ({ chats: { ...s.chats, [user.id]: { ...s.chats[user.id], user: merged } } }));
+  });
   socket.on('typing', ({ from }) => {
     set((s) => ({ typing: { ...s.typing, [from]: Date.now() } }));
     setTimeout(() => set((s) => ({ typing: { ...s.typing } })), 3100);
@@ -279,10 +304,55 @@ export function deleteMessage(m) {
   patchMessages(m.peer, [m.id], (x) => ({ ...x, type: 'deleted', body: '', meta: null }));
 }
 
+const saveMe = (me) => { localStorage.setItem('natter.me', JSON.stringify(me)); set({ me }); return me; };
 export async function updateProfile(patch) {
-  const me = await api('/api/me', { method: 'PATCH', body: patch });
-  set({ me });
-  return me;
+  return saveMe(await api('/api/me', { method: 'PATCH', body: patch }));
+}
+export async function setAvatar(dataUrl) {
+  return saveMe(await api('/api/me/avatar', { method: dataUrl ? 'PUT' : 'DELETE', body: dataUrl ? { dataUrl } : undefined }));
+}
+
+// ----- reactions, edits, stars, forwarding -----
+function withReaction(m, userId, emoji) {
+  const reactions = { ...(m.reactions || {}) };
+  if (emoji) reactions[userId] = emoji; else delete reactions[userId];
+  return { ...m, reactions };
+}
+
+// Tap the same emoji again to take your reaction back.
+export function react(m, emoji) {
+  const next = m.reactions?.[state.me.id] === emoji ? '' : emoji;
+  socket?.emit('message:react', { id: m.id, to: m.peer, emoji: next });
+  return patchMessages(m.peer, [m.id], (x) => withReaction(x, state.me.id, next));
+}
+
+export const EDIT_WINDOW_MS = 15 * 60 * 1000;
+export const canEdit = (m) => m.type === 'text' && m.from === state.me?.id && !m.pending && !m.failed && Date.now() - m.createdAt < EDIT_WINDOW_MS;
+
+export async function editMessage(m, body) {
+  const text = body.trim();
+  if (!text || text === m.body) return;
+  const res = await new Promise((resolve) => {
+    socket.timeout(10000).emit('message:edit', { id: m.id, to: m.to, body: text }, (err, r) => resolve(err ? { error: 'offline' } : r));
+  });
+  if (res?.error) throw new Error(res.error === 'offline' ? "You're offline. Try again when you're connected." : res.error);
+  return patchMessages(m.peer, [m.id], (x) => ({ ...x, body: text, editedAt: res.editedAt }));
+}
+
+// Stars are kept on this device only.
+export const toggleStar = (m) => patchMessages(m.peer, [m.id], (x) => ({ ...x, starred: !x.starred }));
+
+export async function forwardMessage(m, to) {
+  const meta = { ...(m.meta || {}), forwarded: true };
+  delete meta.replyTo;
+  let file = null;
+  if (meta.fileId) {
+    const blob = await getFileBlob(meta.fileId);
+    if (!blob) throw new Error('This file is no longer saved on this device.');
+    file = new File([blob], meta.name || 'file', { type: meta.mime || blob.type });
+    delete meta.fileId;
+  }
+  return sendMessage(to, { type: m.type, body: m.body, meta, file });
 }
 
 let lastTyping = 0;

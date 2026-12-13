@@ -21,7 +21,7 @@ let server, base, rt;
 const sockets = [];
 before(async () => {
   await accounts.seedAdmin();
-  server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id), disconnectUser: (id, o) => rt?.disconnectUser(id, o) }));
+  server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id), disconnectUser: (id, o) => rt?.disconnectUser(id, o), onProfileChange: (u) => rt?.profileChanged(u) }));
   rt = createRealtime(server);
   await new Promise((r) => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
@@ -106,6 +106,39 @@ test('messages are relayed, never stored on the server', async () => {
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
   assert.deepEqual(tables.sort(), ['push_tokens', 'reserved_usernames', 'users']);
+});
+
+test('profile photo: set, seen by friends, removed', async () => {
+  const put = (dataUrl, token) => fetch(base + '/api/me/avatar', {
+    method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ dataUrl }),
+  }).then(async (r) => ({ status: r.status, data: await r.json() }));
+  const photo = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-bytes').toString('base64');
+  const pushed = once(bob.socket, 'profile');
+  const res = await put(photo, alice.token);
+  assert.equal(res.status, 200);
+  assert.equal(res.data.avatarUrl, photo);
+  const seen = await pushed;
+  assert.equal(seen.id, alice.user.id, 'online friends hear about the new photo');
+  assert.equal(seen.avatarUrl, photo);
+  assert.equal((await get(`/api/users/${alice.user.id}`, bob.token)).data.avatarUrl, photo);
+  assert.equal((await put('javascript:alert(1)', alice.token)).status, 400);
+  assert.equal((await put('data:image/jpeg;base64,' + 'A'.repeat(250_000), alice.token)).status, 413);
+  const removed = await fetch(base + '/api/me/avatar', { method: 'DELETE', headers: { authorization: `Bearer ${alice.token}` } }).then((r) => r.json());
+  assert.equal(removed.avatarUrl, null);
+});
+
+test('reactions and edits are relayed to the other phone', async () => {
+  const reacted = once(bob.socket, 'message:update');
+  assert.ok((await emit(alice.socket, 'message:react', { id: 'm1', to: bob.user.id, emoji: '🔥' })).ok);
+  assert.deepEqual(await reacted, { id: 'm1', from: alice.user.id, to: bob.user.id, type: 'reaction', emoji: '🔥' });
+  const edited = once(bob.socket, 'message:update');
+  const ack = await emit(alice.socket, 'message:edit', { id: 'm1', to: bob.user.id, body: 'hi bob!!' });
+  assert.ok(ack.ok);
+  const e = await edited;
+  assert.equal(e.type, 'edited');
+  assert.equal(e.body, 'hi bob!!');
+  assert.ok(e.editedAt);
+  assert.ok((await emit(alice.socket, 'message:edit', { id: 'm1', to: bob.user.id, body: '  ' })).error, 'empty edits are refused');
 });
 
 test('offline phone gets queued messages on reconnect, then the queue is gone', async () => {
