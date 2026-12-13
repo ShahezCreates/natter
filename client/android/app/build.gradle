@@ -12,6 +12,9 @@ def buildNumber = Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
 android {
     namespace = "app.natter.chat"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        resValues = true
+    }
     defaultConfig {
         applicationId "app.natter.chat"
         minSdkVersion rootProject.ext.minSdkVersion
