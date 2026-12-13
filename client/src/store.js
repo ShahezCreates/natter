@@ -187,7 +187,7 @@ export async function connect(me) {
   // Taps on notifications: open the chat, or answer the call.
   onNotificationAction(({ action, peer, callId }) => {
     if (action === 'answer' && callId) calls.answerFromNotification(callId);
-    else if (action === 'chat' && peer) openChat(state.chats[peer]?.user || { id: peer });
+    else if (action === 'chat' && peer && peer !== 'pingd-test') openChat(state.chats[peer]?.user || { id: peer });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.activeChat) markRead(state.activeChat);

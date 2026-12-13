@@ -4,7 +4,7 @@ import { useStore, openChat, logout, previewOf, updateProfile } from './store.js
 import Avatar from './Avatar.jsx';
 import Wordmark from './Wordmark.jsx';
 import { APP_NAME, APK_URL } from './brand.js';
-import { isNative } from './native.js';
+import { isNative, localPushStatus } from './native.js';
 import { displayName, timeLabel } from './util.js';
 import { Plus, Logout, Check, Shield, Download } from './Icons.jsx';
 import Admin from './Admin.jsx';
@@ -122,6 +122,7 @@ function Profile({ me, onClose }) {
       <label>About<input value={about} maxLength={140} placeholder={`Hey there! I'm on ${APP_NAME}.`} onChange={(e) => setAbout(e.target.value)} /></label>
       <small className="muted">@{me.username} · chats are saved only on this device</small>
       <PasswordChange />
+      <TestNotifications />
       <div className="row-btns">
         <button type="button" className="secondary" onClick={onClose}>Cancel</button>
         <button disabled={busy || !name.trim()}>Save</button>
@@ -176,6 +177,40 @@ function NotifyBanner() {
         <button className="cta small" onClick={() => enableNotifications()}>Turn on</button>
         <button className="link-btn" onClick={() => { localStorage.setItem('natter.notifyBannerHidden', '1'); setHidden(true); }}>Not now</button>
       </div>
+    </div>
+  );
+}
+
+// Checks every link in the chain and sends a test notification.
+function TestNotifications() {
+  const [lines, setLines] = useState(null);
+  async function run() {
+    setLines(['Checking…']);
+    const out = [];
+    const local = await localPushStatus();
+    if (local.native) {
+      if (!local.builtWithFirebase) out.push('✗ This copy of the app was built without Firebase. Install the latest pingd.apk.');
+      if (local.permission !== 'granted') out.push('✗ Notifications are turned off for pingd. Turn them on in Android Settings → Apps → pingd → Notifications.');
+      if (!local.registered && local.builtWithFirebase && local.permission === 'granted') out.push('✗ This phone has not registered for notifications yet. Close and reopen the app.');
+      if (local.fullScreen === false) out.push('• Full-screen calls are off (Settings → Apps → pingd → allow full screen notifications).');
+    } else if (notifyPermission() !== 'granted') {
+      out.push('✗ Pop-ups are not turned on in this browser yet. Use "Turn on" in the banner, or allow notifications for this site.');
+    }
+    try {
+      const s = await api('/api/push/test', { method: 'POST', body: { delaySeconds: 8 } });
+      if (local.native && !s.androidPush) out.push('✗ The server is missing Firebase (FIREBASE_SERVICE_ACCOUNT on Render).');
+      const n = local.native ? s.devices.android : s.devices.web;
+      out.push(`${n ? '✓' : '✗'} The server knows ${n} ${local.native ? 'phone' : 'browser'}${n === 1 ? '' : 's'} for your account.`);
+      if (n) out.push(`Now ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}. A test notification should arrive in about 8 seconds.`);
+    } catch (e) {
+      out.push(`✗ Could not reach the server: ${e.message}`);
+    }
+    setLines(out);
+  }
+  return (
+    <div className="test-notify">
+      <button type="button" className="secondary" onClick={run}>Test notifications</button>
+      {lines && <ul>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
     </div>
   );
 }

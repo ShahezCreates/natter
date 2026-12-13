@@ -14,6 +14,12 @@ try {
   console.warn('[push] FIREBASE_SERVICE_ACCOUNT could not be read:', e.message);
 }
 export const pushEnabled = !!account;
+console.log(account ? `[push] Android push on (Firebase project ${account.project_id})` : '[push] Android push off: FIREBASE_SERVICE_ACCOUNT not set');
+
+export async function devicesOf(userId) {
+  const rows = await db.all('SELECT platform FROM push_tokens WHERE user_id = ?', userId);
+  return { android: rows.filter((r) => r.platform !== 'web').length, web: rows.filter((r) => r.platform === 'web').length };
+}
 
 let cached = { token: null, exp: 0 };
 async function accessToken() {
@@ -68,7 +74,9 @@ async function sendWeb(token, payload, ttlSeconds) {
     // The browser unsubscribed or the subscription expired.
     if (e.statusCode === 404 || e.statusCode === 410 || e instanceof SyntaxError) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
     else console.warn('[push] web push failed:', e.statusCode || e.message);
+    return { ok: false, error: String(e.statusCode || e.message) };
   }
+  return { ok: true };
 }
 
 export async function dropToken(userId, token) {
@@ -86,27 +94,30 @@ export async function pushTo(userId, { ttlSeconds = 3600, ...data }) {
     .filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v).slice(0, 1000)]));
   const web = rows.filter((r) => r.platform === 'web').map((r) => r.token);
   const android = account ? rows.filter((r) => r.platform !== 'web').map((r) => r.token) : [];
-  await Promise.all([
-    ...web.map((token) => sendWeb(token, payload, ttlSeconds).catch((e) => console.warn('[push] web push failed:', e.message))),
-    android.length && sendAndroid(android, payload, ttlSeconds),
+  const [webResults, androidResults] = await Promise.all([
+    Promise.all(web.map((token) => sendWeb(token, payload, ttlSeconds).catch((e) => ({ ok: false, error: e.message })))),
+    android.length ? sendAndroid(android, payload, ttlSeconds) : [],
   ]);
+  return { web: webResults, android: androidResults };
 }
 
 async function sendAndroid(tokens, payload, ttlSeconds) {
   try {
     const auth = await accessToken();
-    await Promise.all(tokens.map(async (token) => {
+    return await Promise.all(tokens.map(async (token) => {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
         method: 'POST',
         headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' },
         body: JSON.stringify({ message: { token, data: payload, android: { priority: 'HIGH', ttl: `${ttlSeconds}s` } } }),
       });
-      if (res.status === 404 || res.status === 400) {
-        const err = await res.json().catch(() => ({}));
-        if (/UNREGISTERED|INVALID_ARGUMENT/.test(JSON.stringify(err))) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
-      }
+      if (res.ok) return { ok: true };
+      const err = await res.json().catch(() => ({}));
+      if ((res.status === 404 || res.status === 400) && /UNREGISTERED|INVALID_ARGUMENT/.test(JSON.stringify(err))) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
+      console.warn('[push] FCM refused:', res.status, err?.error?.message || '');
+      return { ok: false, error: `${res.status} ${err?.error?.message || ''}`.trim() };
     }));
   } catch (e) {
     console.warn('[push] send failed:', e.message);
+    return tokens.map(() => ({ ok: false, error: e.message }));
   }
 }

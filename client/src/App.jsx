@@ -37,7 +37,7 @@ export default function App() {
     if (!user.name) { setMe(user); setLoading(false); return; }
     const socket = await connect(user);
     calls.init(socket);
-    setupNotifications({ onOpenChat: (peer) => openChat(getState().chats[peer]?.user || { id: peer }) });
+    setupNotifications({ onOpenChat: (peer) => peer !== 'pingd-test' && openChat(getState().chats[peer]?.user || { id: peer }) });
     setMe(user);
     setLoading(false);
   }

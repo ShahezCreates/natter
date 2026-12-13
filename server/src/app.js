@@ -12,7 +12,7 @@ import {
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
 } from './accounts.js';
 import { iceServersFor } from './turn.js';
-import { saveToken, dropToken, webPushKey } from './push.js';
+import { saveToken, dropToken, webPushKey, pushTo, pushEnabled, devicesOf } from './push.js';
 import { relayDir, registerFile, getFile, dropFile } from './relay.js';
 
 export function signToken(user) {
@@ -65,7 +65,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, androidPush: pushEnabled }));
 
   // ---- Accounts: username + password ----
   // Wrong passwords: 8 tries per username from one address, 40 tries in all
@@ -234,6 +234,17 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     if (token.length > 4000) return res.status(400).json({ error: 'Bad subscription' });
     await saveToken(req.userId, token, 'web');
     res.json({ ok: true });
+  }));
+
+  // "Test notifications" button: what this account is set up for, then a test
+  // notification after a few seconds, so there is time to leave the app.
+  app.post('/api/push/test', auth, wrap(async (req, res) => {
+    const delay = Math.min(Math.max(Number(req.body?.delaySeconds) || 0, 0), 15) * 1000;
+    const status = { androidPush: pushEnabled, devices: await devicesOf(req.userId) };
+    if (!delay) return res.json({ ...status, results: await pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' }) });
+    setTimeout(() => pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' })
+      .then((r) => console.log('[push] test for', req.userId, JSON.stringify(r))), delay);
+    res.json(status);
   }));
 
   // Signing out stops this phone getting calls and messages for the account.
