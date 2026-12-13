@@ -1,6 +1,7 @@
 // Short-lived relay for photos, videos, voice notes and files.
 // The server never keeps them: a file waits in a temporary folder only until
-// the recipient's phone downloads it, then it is deleted. Files nobody
+// every device that needs it (the recipient's phones and browsers, and the
+// sender's other ones) has downloaded it, then it is deleted. Files nobody
 // collects are deleted after RELAY_TTL_HOURS. Nothing goes to the database.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -13,11 +14,11 @@ const files = new Map(); // id -> { path, owner, to, mime, name, size, expires }
 
 export const relayDir = DIR;
 
-export function registerFile({ tmpPath, owner, to, mime, name, size }) {
+export function registerFile({ tmpPath, owner, to, mime, name, size, waiting = new Set() }) {
   const id = crypto.randomBytes(16).toString('hex');
   const dest = path.join(DIR, id);
   fs.renameSync(tmpPath, dest);
-  files.set(id, { path: dest, owner, to, mime, name, size, expires: Date.now() + TTL_MS });
+  files.set(id, { path: dest, owner, to, mime, name, size, waiting, expires: Date.now() + TTL_MS });
   return id;
 }
 

@@ -2,7 +2,7 @@
 // the server just passes messages between phones.
 import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
-import { api, getToken, uploadFile } from './api.js';
+import { api, getToken, getDeviceId, uploadFile } from './api.js';
 import { notify } from './notify.js';
 import { calls } from './calls.js';
 import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken } from './native.js';
@@ -90,13 +90,14 @@ async function receive(m) {
   const mine = m.from === state.me.id;
   const existing = (state.messages[peerOf(m)] || []).find((x) => x.id === m.id);
   const saved = await saveMessage(existing ? { ...m, deliveredAt: existing.deliveredAt, readAt: existing.readAt } : m);
-  if (!mine && m.meta?.fileId) downloadFile(saved);
+  // Files I sent from another device are downloaded here too.
+  if (m.meta?.fileId && (!mine || !(await db.get('files', m.meta.fileId).catch(() => null)))) downloadFile(saved);
   return { saved, mine };
 }
 
 async function downloadFile(m) {
   try {
-    const res = await fetch(`${getServer()}/api/relay/${m.meta.fileId}`, { headers: { authorization: `Bearer ${getToken()}` } });
+    const res = await fetch(`${getServer()}/api/relay/${m.meta.fileId}`, { headers: { authorization: `Bearer ${getToken()}`, 'x-device-id': getDeviceId() } });
     if (!res.ok) throw new Error('gone');
     await db.put('files', await res.blob(), m.meta.fileId);
     set((s) => ({ fileVersion: s.fileVersion + 1 }));
@@ -148,7 +149,7 @@ export async function connect(me) {
   }
   for (const c of contacts) ensureContact(c.id, true);
 
-  socket = io(getServer() || undefined, { auth: { token: getToken() }, transports: ['websocket', 'polling'] });
+  socket = io(getServer() || undefined, { auth: { token: getToken(), deviceId: getDeviceId() }, transports: ['websocket', 'polling'] });
   socket.on('connect', () => set({ connected: true }));
   socket.on('disconnect', () => set({ connected: false }));
   socket.on('connect_error', (e) => { if (e.message === 'unauthorized') logout(); });
@@ -208,6 +209,8 @@ export async function logout() {
   const pushToken = getPushToken();
   if (pushToken) await Promise.race([api('/api/push/unregister', { method: 'POST', body: { token: pushToken } }).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   await setNativeSession(null);
+  // Stop holding messages for this device: another account may log in here next.
+  if (socket?.connected) await new Promise((r) => { socket.timeout(2000).emit('device:leave', () => r()); setTimeout(r, 2100); });
   const server = localStorage.getItem('natter.server');
   localStorage.removeItem('natter.token');
   if (server) localStorage.setItem('natter.server', server);
