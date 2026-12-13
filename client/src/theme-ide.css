@@ -4,7 +4,7 @@
    colour, and syntax colours (cyan, purple, orange) as small accents.
    Kept in its own file so layout and colour live in one place. */
 
-:root, :root[data-x] {
+:root, :root[data-theme], :root:not([data-theme=light]) {
   --lime: #c3f53c; --lime-deep: #a3d81f;
   --syn-cyan: #7fdbff; --syn-purple: #c792ea; --syn-orange: #ffab70; --syn-green: #a5e075; --syn-yellow: #ffd866;
   --masala: #ff8a5c; --lilac: #c792ea; --violet: #9d8cff; --sky: #7fdbff;

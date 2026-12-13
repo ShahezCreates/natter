@@ -61,11 +61,6 @@ export default function ProfileTab() {
         onSave={(about) => updateProfile({ about })} />
       <UsernameRow username={me.username} />
 
-      <div className="setting">
-        <span className="setting-label"><Moon size={18} /> Theme</span>
-        <ThemePicker />
-      </div>
-
       <button className="setting tappable" onClick={() => setPage('starred')}>
         <span className="setting-label"><Star size={18} /> Starred messages</span><span className="chev">›</span>
       </button>
@@ -210,7 +205,9 @@ function TestNotifications() {
   }
   return (
     <div className="test-notify">
-      <button type="button" className="secondary" onClick={run}>Test notifications</button>
+      <button type="button" className="setting tappable" onClick={run}>
+        <span className="setting-label">🔔 Test notifications</span><span className="chev">›</span>
+      </button>
       {lines && <ul>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
     </div>
   );
