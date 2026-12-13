@@ -14,6 +14,7 @@ import {
 import { iceServersFor } from './turn.js';
 import { saveToken, dropToken } from './push.js';
 import { relayDir, registerFile, getFile, dropFile } from './relay.js';
+import { cleanDeviceId, devicesOf } from './devices.js';
 
 export function signToken(user) {
   return jwt.sign({ sub: user.id, v: user.token_version || 0 }, config.jwtSecret, { expiresIn: '365d' });
@@ -204,18 +205,31 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
       return res.status(400).json({ error: 'Unknown recipient' });
     }
     const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8').slice(0, 200);
-    const fileId = registerFile({ tmpPath: req.file.path, owner: req.userId, to, mime: req.file.mimetype, name, size: req.file.size });
+    // Every device that will need it: all of the recipient's, and the sender's
+    // other ones. '*' stands for "any device" of an account with none known yet.
+    const myDevice = cleanDeviceId(req.get('x-device-id'));
+    const theirs = devicesOf(to);
+    const waiting = new Set([
+      ...(theirs.length ? theirs.map((d) => `${to}|${d}`) : [`${to}|*`]),
+      ...devicesOf(req.userId).filter((d) => d !== myDevice).map((d) => `${req.userId}|${d}`),
+    ]);
+    const fileId = registerFile({ tmpPath: req.file.path, owner: req.userId, to, mime: req.file.mimetype, name, size: req.file.size, waiting });
     res.json({ fileId, name, size: req.file.size, mime: req.file.mimetype });
   }));
 
   app.get('/api/relay/:id', auth, (req, res) => {
     const f = getFile(req.params.id);
-    if (!f || f.to !== req.userId) return res.status(404).json({ error: 'File expired or already downloaded' });
+    if (!f || (f.to !== req.userId && f.owner !== req.userId)) return res.status(404).json({ error: 'File expired or already downloaded' });
+    const key = `${req.userId}|${cleanDeviceId(req.get('x-device-id'))}`;
     res.setHeader('content-type', f.mime || 'application/octet-stream');
     res.setHeader('cache-control', 'no-store');
     const stream = fs.createReadStream(f.path);
     stream.pipe(res);
-    res.on('finish', () => { dropFile(req.params.id); onFileCollected(f); });
+    res.on('finish', () => {
+      f.waiting.delete(key);
+      if (req.userId === f.to) f.waiting.delete(`${f.to}|*`);
+      if (!f.waiting.size) { dropFile(req.params.id); onFileCollected(f); }
+    });
   });
 
   // ---- Push notifications (Android app) ----

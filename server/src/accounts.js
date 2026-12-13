@@ -80,6 +80,7 @@ async function reserve(user, reason) {
 // Permanently deletes an account and its push tokens, and reserves the username.
 export async function deleteAccount(user, reason) {
   await db.run('DELETE FROM push_tokens WHERE user_id = ?', user.id);
+  await db.run('DELETE FROM devices WHERE user_id = ?', user.id);
   await db.run('DELETE FROM users WHERE id = ?', user.id);
   await reserve(user, reason);
 }

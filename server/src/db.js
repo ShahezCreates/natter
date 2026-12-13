@@ -1,4 +1,4 @@
-// Database (accounts, reserved usernames and push tokens only; chats and files are never stored):
+// Database (accounts, reserved usernames, push tokens and device ids only; chats and files are never stored):
 // SQLite on local disk by default, or Postgres when DATABASE_URL is
 // set (for free hosts like Render whose disk is wiped on restart, e.g. with a
 // free Supabase or Neon database). Queries are written once with `?`
@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   platform TEXT NOT NULL,
   updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  last_seen BIGINT NOT NULL,
+  PRIMARY KEY (user_id, device_id)
 );
 CREATE TABLE IF NOT EXISTS reserved_usernames (
   username_key TEXT PRIMARY KEY,

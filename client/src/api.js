@@ -4,6 +4,18 @@ const TOKEN_KEY = 'natter.token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
+// Names this phone or browser, so the server can hold messages for each of an
+// account's devices separately until that device collects them.
+const DEVICE_KEY = 'natter.device';
+export function getDeviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    id = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, '');
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
 export async function api(path, { method = 'GET', body, form } = {}) {
   const headers = {};
   const token = getToken();
@@ -21,6 +33,7 @@ export function uploadFile(file, to, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', getServer() + '/api/relay');
     xhr.setRequestHeader('authorization', `Bearer ${getToken()}`);
+    xhr.setRequestHeader('x-device-id', getDeviceId());
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
       const data = JSON.parse(xhr.responseText || '{}');
