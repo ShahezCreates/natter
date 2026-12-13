@@ -38,6 +38,14 @@ services:
         sync: false
       - key: METERED_TURN_API_KEY
         sync: false
+      - key: EXPRESSTURN_USERNAME
+        sync: false
+      - key: EXPRESSTURN_PASSWORD
+        sync: false
+      - key: CLOUDFLARE_TURN_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_TURN_API_TOKEN
+        sync: false
       # Push notifications for the Android app (Firebase service account JSON). Optional.
       - key: FIREBASE_SERVICE_ACCOUNT
         sync: false

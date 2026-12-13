@@ -31,17 +31,27 @@ can give a deleted username out again. The admin account comes from `ADMIN_USERN
 
 Most phones on mobile data can't reach each other directly, so calls go through a relay
 (TURN). Without a working relay a call stays on "Connecting…". pingd falls back to Open
-Relay's shared public relay, which is often overloaded, so give it a key of its own:
+Relay's shared public relay, which is often overloaded, so give it one of its own.
+Only relayed calls count against these allowances; direct calls are free.
 
-1. Sign up free at [dashboard.metered.ca/signup?tool=turnserver](https://dashboard.metered.ca/signup?tool=turnserver)
-   (no card). Pick an app name, e.g. `pingd`.
-2. In the Metered dashboard open **TURN Server** and copy the **API key**.
-3. Render → the service → *Environment* → add `METERED_TURN_APP` = your app name (the part
-   before `.metered.live`) and `METERED_TURN_API_KEY` = the key → Save (Render redeploys).
-4. Check `https://natter-ak2w.onrender.com/api/health`: it should say `"turn":"metered"`.
+| Relay | Free per month | Card? | Render variables |
+|---|---|---|---|
+| [ExpressTURN](https://www.expressturn.com) | 1,000 GB | No | `EXPRESSTURN_USERNAME`, `EXPRESSTURN_PASSWORD` |
+| Cloudflare (Realtime → TURN Server) | 1,000 GB | Asks for one, charges $0 | `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_API_TOKEN` |
+| [Metered](https://dashboard.metered.ca/signup?tool=turnserver) | 0.5 GB trial | No | `METERED_TURN_APP`, `METERED_TURN_API_KEY` |
 
-Cloudflare works too (Realtime → TURN Server → create a key): set `CLOUDFLARE_TURN_KEY_ID`
-and `CLOUDFLARE_TURN_API_TOKEN` instead. If a provider ever fails, pingd uses the next one.
+1,000 GB is several hundred hours of relayed video. ExpressTURN, the no-card option:
+
+1. Sign up at expressturn.com (email and password) and open the dashboard.
+2. Copy the TURN **username** and **password** it shows.
+3. Render → the service → *Environment* → add `EXPRESSTURN_USERNAME` and
+   `EXPRESSTURN_PASSWORD` → Save (Render redeploys). If the dashboard shows a relay host
+   other than `relay1.expressturn.com`, also set `EXPRESSTURN_URLS`, e.g.
+   `turn:HOST:3478?transport=udp,turn:HOST:3478?transport=tcp,turns:HOST:443?transport=tcp`.
+4. Check `https://natter-ak2w.onrender.com/api/health`: `"turn"` should mention `expressturn`.
+
+ExpressTURN is offered next to Cloudflare or Metered when those are set too, and the phones use
+whichever relay works, so one running out of its allowance doesn't stop calls.
 
 ## Android app
 

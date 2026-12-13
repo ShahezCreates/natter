@@ -9,7 +9,7 @@ process.env.METERED_TURN_API_KEY = 'mk';
 
 let cfStatus = 201;
 const hits = [];
-globalThis.fetch = async (url, opts = {}) => {
+const okFetch = async (url, opts = {}) => {
   hits.push(String(url));
   if (String(url).startsWith('https://rtc.live.cloudflare.com/v1/turn/keys/key1/credentials/generate-ice-servers')) {
     assert.equal(opts.headers.Authorization, 'Bearer tok');
@@ -23,6 +23,8 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   throw new Error('unexpected ' + url);
 };
+
+globalThis.fetch = okFetch;
 
 const { iceServersFor, turnSource, _resetTurnCache } = await import('../src/turn.js');
 
@@ -51,4 +53,19 @@ test('falls back to Open Relay when no provider works', async () => {
   const turn = servers.find((s) => s.username);
   assert.ok(turn.urls.some((u) => u.includes('openrelay.metered.ca')));
   assert.match(turn.username, /^\d+:u1$/);
+});
+
+test('ExpressTURN is offered alongside a keyed provider', async () => {
+  _resetTurnCache();
+  process.env.EXPRESSTURN_USERNAME = 'eu';
+  process.env.EXPRESSTURN_PASSWORD = 'ep';
+  const { config } = await import('../src/config.js');
+  Object.assign(config.turn.expressturn, { username: 'eu', password: 'ep' });
+  cfStatus = 201;
+  globalThis.fetch = okFetch;
+  assert.equal(turnSource(), 'cloudflare+expressturn');
+  const servers = await iceServersFor('u1');
+  assert.ok(servers.some((s) => s.username === 'u'));
+  assert.ok(servers.some((s) => s.username === 'eu'));
+  assert.ok(!servers.some((s) => [].concat(s.urls).some((u) => u.includes('openrelay'))));
 });
