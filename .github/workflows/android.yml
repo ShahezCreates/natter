@@ -32,6 +32,9 @@ jobs:
         env:
           # Repository variable with the live server address, e.g. https://natter-xxxx.onrender.com
           VITE_DEFAULT_SERVER: ${{ vars.NATTER_SERVER || 'https://natter-ak2w.onrender.com' }}
+          # Push only works with the Firebase config below. Without it, registering
+          # for push crashes the app natively, so the app must not try.
+          VITE_PUSH: ${{ secrets.GOOGLE_SERVICES_JSON != '' && '1' || '' }}
         run: |
           npm ci
           npx vite build
