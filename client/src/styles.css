@@ -69,6 +69,8 @@ button:active:not(:disabled), .tappable:active, .chat-list li:active { transform
 .ghost:active { transform: translate(3px, 3px); box-shadow: none; }
 .icon-btn { background: none; border: 0; color: var(--muted); width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none; }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+.get-apk { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 14px 0; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--edge); background: var(--lime); color: var(--ink); font-weight: 700; font-size: 14px; text-decoration: none; box-shadow: var(--shadow-sm); }
+.get-apk:hover { transform: translate(-1px, -1px); }
 .icon-btn.light { color: var(--cream); } .icon-btn.light:hover { background: #ffffff1a; color: var(--lime); }
 
 /* ---- splash ---- */

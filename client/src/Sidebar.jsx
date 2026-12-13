@@ -3,9 +3,10 @@ import { api } from './api.js';
 import { useStore, openChat, logout, previewOf, updateProfile } from './store.js';
 import Avatar from './Avatar.jsx';
 import Wordmark from './Wordmark.jsx';
-import { APP_NAME } from './brand.js';
+import { APP_NAME, APK_URL } from './brand.js';
+import { isNative } from './native.js';
 import { displayName, timeLabel } from './util.js';
-import { Plus, Logout, Check, Shield } from './Icons.jsx';
+import { Plus, Logout, Check, Shield, Download } from './Icons.jsx';
 import Admin from './Admin.jsx';
 import { setToken } from './api.js';
 
@@ -51,6 +52,11 @@ export default function Sidebar() {
         {me.isAdmin && <button className="icon-btn light" title="Admin" onClick={() => setAdmin(true)}><Shield /></button>}
         <button className="icon-btn light" title="Log out" onClick={() => confirm(`Log out of ${APP_NAME}? Your chats stay saved on this device.`) && logout()}><Logout /></button>
       </header>
+      {!isNative && (
+        <a className="get-apk" href={APK_URL} download="pingd.apk" rel="noopener">
+          <Download size={18} /> Get the Android app
+        </a>
+      )}
       {editing && <Profile me={me} onClose={() => setEditing(false)} />}
       {admin && <Admin me={me} onClose={() => setAdmin(false)} />}
       {adding && (
