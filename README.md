@@ -141,9 +141,10 @@ file includes coturn; set `TURN_SECRET` and open UDP 3478 and 49160-49200.
 |---|---|---|
 | Accounts | `server/src/accounts.js`, `client/src/Login.jsx`, `client/src/Admin.jsx` | Username + password (scrypt), login rate limits, 20-day inactive cleanup, reserved usernames, admin screen; JWT session that ends on password change |
 | Messages | `server/src/realtime.js`, `client/src/store.js` | Sent ✓, delivered ✓✓, read (blue ✓✓), typing, online / last seen, offline delivery |
-| Replies and delete | `client/src/ChatView.jsx` | Tap a message to reply, copy, or delete it for everyone |
+| Message actions | `client/src/ChatView.jsx` | Tap a message to react with an emoji, reply, copy, star, forward, edit (your own text, for 15 minutes) or delete it for everyone; search inside a chat |
 | Voice messages | `client/src/Voice.jsx` | Tap the mic to record, then send or discard; plays inline with a seek bar |
-| Profile | `client/src/Sidebar.jsx` | Tap your name to set a photo, name and "about" line |
+| Profile tab | `client/src/ProfileTab.jsx`, `client/src/ContactInfo.jsx` | Profile photo (cropped to a small square on the phone), name, "about" line with quick picks, theme (auto, light, dark), starred messages; tap a chat's header to see someone's profile, shared photos and starred messages |
+| Calls tab | `client/src/CallsTab.jsx` | Every call, missed ones in red, with one-tap call back |
 | Stickers | `client/src/stickers.js` | Two built-in original packs + make your own sticker from any image |
 | Files | `/api/upload` | Photos and videos show inline, other files as download cards; drag and drop or paste; 100 MB limit |
 | Calls | `client/src/calls.js`, `client/src/CallOverlay.jsx` | WebRTC, Opus with error correction, 720p/30fps up to 2.5 Mbps, echo cancellation and noise suppression, automatic reconnect on network change, quality badge |
@@ -159,5 +160,5 @@ file includes coturn; set `TURN_SECRET` and open UDP 3478 and 49160-49200.
 
 * iPhone app (needs a Mac and an Apple developer account), and a full-screen native call screen
   on Android (today an incoming call shows as a ringing notification that opens the app).
-* Group chats and group calls, message editing, end-to-end encrypted messages,
+* Group chats and group calls, status updates, end-to-end encrypted messages,
   contact sync from the phone's address book, file storage on S3.

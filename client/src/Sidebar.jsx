@@ -1,23 +1,25 @@
 import { useState } from 'react';
 import { api } from './api.js';
-import { useStore, openChat, logout, previewOf, updateProfile } from './store.js';
+import { useStore, openChat, previewOf } from './store.js';
 import Avatar from './Avatar.jsx';
 import Wordmark from './Wordmark.jsx';
-import { APP_NAME, APK_URL } from './brand.js';
+import ProfileTab from './ProfileTab.jsx';
+import CallsTab from './CallsTab.jsx';
+import { APK_URL } from './brand.js';
 import { isNative } from './native.js';
 import { displayName, timeLabel } from './util.js';
-import { Plus, Logout, Check, Shield, Download } from './Icons.jsx';
-import Admin from './Admin.jsx';
-import { setToken } from './api.js';
+import { Plus, Check, Download, Chats, Phone, User } from './Icons.jsx';
+
+const TABS = [['chats', 'Chats', Chats], ['calls', 'Calls', Phone], ['profile', 'Profile', User]];
 
 export default function Sidebar() {
   const { me, chats, online, activeChat, typing, connected } = useStore();
   const [adding, setAdding] = useState(false);
   const [username, setUsername] = useState('');
-  const [admin, setAdmin] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [tab, setTab] = useState('chats');
+  const missed = Object.values(chats).reduce((n, c) => n + (c.unread || 0), 0);
 
   const list = Object.values(chats)
     .filter((c) => c.lastMessage || c.user.id === activeChat)
@@ -42,23 +44,22 @@ export default function Sidebar() {
         <span className={`daemon ${connected ? 'up' : ''}`}>{connected ? 'running' : 'starting…'}</span>
       </div>
       <header className="side-head">
-        <button className="me-btn" onClick={() => setEditing((e) => !e)} title="Edit profile">
+        <button className="me-btn" onClick={() => setTab('profile')} title="Your profile">
           <Avatar user={me} size={42} />
           <div className="me">
             <b>{me.name}</b>
             <small>{connected ? me.about || `@${me.username}` : 'Connecting…'}</small>
           </div>
         </button>
-        {me.isAdmin && <button className="icon-btn light" title="Admin" onClick={() => setAdmin(true)}><Shield /></button>}
-        <button className="icon-btn light" title="Log out" onClick={() => confirm(`Log out of ${APP_NAME}? Your chats stay saved on this device.`) && logout()}><Logout /></button>
       </header>
-      {!isNative && (
+      {tab === 'profile' && <ProfileTab />}
+      {tab === 'calls' && <CallsTab />}
+      {tab === 'chats' && !isNative && (
         <a className="get-apk" href={APK_URL} download="pingd.apk" rel="noopener">
           <Download size={18} /> Get the Android app
         </a>
       )}
-      {editing && <Profile me={me} onClose={() => setEditing(false)} />}
-      {admin && <Admin me={me} onClose={() => setAdmin(false)} />}
+      {tab === 'chats' && <>
       {adding && (
         <form className="new-chat pop" onSubmit={startChat}>
           <label className="phone-field small">
@@ -99,64 +100,16 @@ export default function Sidebar() {
         })}
       </ul>
       <button className={`fab ${adding ? 'open' : ''}`} title="New chat" onClick={() => setAdding((a) => !a)}><Plus size={26} /></button>
+      </>}
+      <nav className="tabbar" role="tablist">
+        {TABS.map(([id, label, Icon]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+            <span className="tab-icon">{id === 'profile' ? <Avatar user={me} size={24} /> : <Icon size={22} />}
+              {id === 'chats' && missed > 0 && <i className="tab-badge">{missed > 99 ? '99+' : missed}</i>}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
     </aside>
-  );
-}
-
-function Profile({ me, onClose }) {
-  const [name, setName] = useState(me.name);
-  const [about, setAbout] = useState(me.about || '');
-  const [busy, setBusy] = useState(false);
-  async function save(e) {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setBusy(true);
-    try { await updateProfile({ name, about }); onClose(); } catch (err) { alert(err.message); } finally { setBusy(false); }
-  }
-  return (
-    <form className="profile pop" onSubmit={save}>
-      <Avatar user={{ ...me, name }} size={84} />
-      <label>Name<input value={name} maxLength={50} onChange={(e) => setName(e.target.value)} /></label>
-      <label>About<input value={about} maxLength={140} placeholder={`Hey there! I'm on ${APP_NAME}.`} onChange={(e) => setAbout(e.target.value)} /></label>
-      <small className="muted">@{me.username} · chats are saved only on this device</small>
-      <PasswordChange />
-      <div className="row-btns">
-        <button type="button" className="secondary" onClick={onClose}>Cancel</button>
-        <button disabled={busy || !name.trim()}>Save</button>
-      </div>
-    </form>
-  );
-}
-
-function PasswordChange() {
-  const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [msg, setMsg] = useState('');
-  async function change() {
-    setMsg('');
-    try {
-      const { token } = await api('/api/me/password', { method: 'POST', body: { current, password: next } });
-      setToken(token);
-      setCurrent(''); setNext(''); setOpen(false);
-      setMsg('Password changed. Your other devices are signed out.');
-    } catch (err) { setMsg(err.message); }
-  }
-  if (!open) return (
-    <>
-      {msg && <small className="muted">{msg}</small>}
-      <button type="button" className="link" onClick={() => setOpen(true)}>Change password</button>
-    </>
-  );
-  return (
-    <>
-      <label>Current password<input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
-      <label>New password (8+ characters)<input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
-      {msg && <p className="error">{msg}</p>}
-      <div className="row-btns">
-        <button type="button" className="secondary" onClick={() => { setOpen(false); setMsg(''); }}>Cancel</button>
-        <button type="button" disabled={!current || next.length < 8} onClick={change}>Change password</button>
-      </div>
-    </>
   );
 }
