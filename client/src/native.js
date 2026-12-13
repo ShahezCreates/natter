@@ -22,8 +22,13 @@ export async function checkServer(url) {
 }
 
 // Push notifications so calls ring and messages arrive while the app is closed.
+// Only builds that include Firebase (google-services.json) may register: without
+// it Android's Firebase throws on a background thread and the whole app closes,
+// which no try/catch here can stop. The build sets VITE_PUSH=1 when Firebase is in.
+const PUSH_ENABLED = import.meta.env.VITE_PUSH === '1';
+
 export async function setupPush(registerToken) {
-  if (!isNative) return;
+  if (!isNative || !PUSH_ENABLED) return;
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');
     await PushNotifications.createChannel({
