@@ -105,7 +105,7 @@ test('messages are relayed, never stored on the server', async () => {
   bob.socket.emit('message:read', { chatWith: alice.user.id, ids: ['m1'] });
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
-  assert.deepEqual(tables.sort(), ['devices', 'push_tokens', 'reserved_usernames', 'users']);
+  assert.deepEqual(tables.sort(), ['app_settings', 'devices', 'push_tokens', 'reserved_usernames', 'users']);
 });
 
 test('profile photo: set, seen by friends, removed', async () => {

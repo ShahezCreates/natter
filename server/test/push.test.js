@@ -10,6 +10,7 @@ import { io as connect } from 'socket.io-client';
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'natter-push-'));
 process.env.JWT_SECRET = 'test';
+process.env.SIGNUPS_PER_HOUR = '100';
 process.env.FIREBASE_SERVICE_ACCOUNT = JSON.stringify({
   project_id: 'demo', client_email: 'svc@demo.iam.gserviceaccount.com',
   private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
@@ -77,5 +78,35 @@ test('declining from the notification ends the call for the caller', async () =>
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(sent.at(-1).data.kind, 'call_end');
   assert.ok((await post('/api/push/unregister', { token: 'device-d' }, b.token)).ok);
+  sa.close();
+});
+
+test('website gets a pop-up for each message through Web Push', async () => {
+  const { default: webpush } = await import('web-push');
+  const webSent = [];
+  webpush.sendNotification = async (sub, body, opts) => { webSent.push({ sub, body: JSON.parse(body), opts }); return {}; };
+  const a = await login('push_e');
+  const b = await login('push_f');
+  const { key } = await realFetch(`${base}/api/push/web-key`).then((r) => r.json());
+  assert.ok(key.length > 40);
+  assert.equal((await realFetch(`${base}/api/push/web-key`).then((r) => r.json())).key, key); // stays the same
+  const subscription = { endpoint: 'https://push.example.com/abc', keys: { p256dh: 'p', auth: 'a' } };
+  assert.equal((await post('/api/push/web-subscribe', { subscription: { endpoint: 'http://x' } }, b.token)).error, 'Bad subscription');
+  assert.ok((await post('/api/push/web-subscribe', { subscription }, b.token)).ok);
+  const sa = connect(base, { auth: { token: a.token }, transports: ['websocket'] });
+  await new Promise((r) => sa.on('connect', r));
+  await new Promise((r) => sa.emit('message:send', { to: b.user.id, id: 'w1', type: 'text', body: 'hi web' }, r));
+  await new Promise((r) => sa.emit('message:send', { to: b.user.id, id: 'w2', type: 'text', body: 'second' }, r));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(webSent.length, 2);
+  assert.equal(webSent[0].sub.endpoint, subscription.endpoint);
+  assert.equal(webSent[0].body.kind, 'message');
+  assert.equal(webSent[1].body.body, 'second');
+  assert.equal(webSent[0].opts.vapidDetails.publicKey, key);
+  // Signing out stops them.
+  assert.ok((await post('/api/push/unregister', { token: JSON.stringify(subscription) }, b.token)).ok);
+  await new Promise((r) => sa.emit('message:send', { to: b.user.id, id: 'w3', type: 'text', body: 'gone' }, r));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(webSent.length, 2);
   sa.close();
 });

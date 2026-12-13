@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
 import { api, getToken, getDeviceId, uploadFile } from './api.js';
-import { notify } from './notify.js';
+import { notify, stopWebPush } from './notify.js';
 import { calls } from './calls.js';
 import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken } from './native.js';
 import { openDb, persistStorage } from './idb.js';
@@ -213,7 +213,7 @@ export async function connect(me) {
   // Taps on notifications: open the chat, or answer the call.
   onNotificationAction(({ action, peer, callId }) => {
     if (action === 'answer' && callId) calls.answerFromNotification(callId);
-    else if (action === 'chat' && peer) openChat(state.chats[peer]?.user || { id: peer });
+    else if (action === 'chat' && peer && peer !== 'pingd-test') openChat(state.chats[peer]?.user || { id: peer });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.activeChat) markRead(state.activeChat);
@@ -226,7 +226,7 @@ function afterIncoming(m, count) {
   const peer = m.from;
   if (state.typing[peer]) set((s) => ({ typing: { ...s.typing, [peer]: 0 } }));
   if (state.activeChat === peer && document.visibilityState === 'visible') markRead(peer);
-  else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`);
+  else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`, { peer });
 }
 
 export async function logout() {
@@ -236,6 +236,8 @@ export async function logout() {
   await setNativeSession(null);
   // Stop holding messages for this device: another account may log in here next.
   if (socket?.connected) await new Promise((r) => { socket.timeout(2000).emit('device:leave', () => r()); setTimeout(r, 2100); });
+  await stopWebPush();
+  localStorage.removeItem('natter.pushToken');
   const server = localStorage.getItem('natter.server');
   localStorage.removeItem('natter.token');
   if (server) localStorage.setItem('natter.server', server);

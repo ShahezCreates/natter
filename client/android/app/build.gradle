@@ -12,11 +12,17 @@ def buildNumber = Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
 android {
     namespace = "app.natter.chat"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        resValues = true
+    }
     defaultConfig {
         applicationId "app.natter.chat"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode buildNumber
         versionName "1.0.${buildNumber}"
+        // Fingerprint of the native code, so the app knows when an update needs a new APK
+        // and when new screens are enough (see AppUpdater).
+        resValue "string", "native_hash", (System.getenv('NATIVE_HASH') ?: 'dev')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
