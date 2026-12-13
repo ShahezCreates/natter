@@ -11,7 +11,9 @@ import { config } from './config.js';
 //   3. coturn-style shared secret   TURN_URLS + TURN_SECRET
 //   4. Open Relay's public shared secret (built in, best effort)
 // If a keyed provider fails, the next one is used, so a call always gets
-// some TURN relay.
+// some TURN relay. ExpressTURN (EXPRESSTURN_USERNAME + EXPRESSTURN_PASSWORD)
+// is offered alongside any of 1-3: the phones use whichever relay works, so
+// a provider whose free allowance has run out doesn't break calls.
 
 const OPEN_RELAY = {
   urls: [
@@ -67,6 +69,14 @@ async function metered() {
 
 // Which relay calls will use, for the health check.
 export function turnSource() {
+  const main = mainSource();
+  if (!hasExpress()) return main;
+  return main === 'open-relay' ? 'expressturn' : `${main}+expressturn`;
+}
+
+const hasExpress = () => !!(config.turn.expressturn.username && config.turn.expressturn.password && config.turn.expressturn.urls.length);
+
+function mainSource() {
   if (config.turn.cloudflare.keyId && config.turn.cloudflare.token) return 'cloudflare';
   if (config.turn.metered.app && config.turn.metered.apiKey) return 'metered';
   if (config.turn.urls.length && config.turn.secret) return 'shared-secret';
@@ -102,8 +112,12 @@ export async function iceServersFor(userId) {
     servers.push(...keyed.servers.filter((s) => s.username)); // keep our own STUN list short
   } else if (config.turn.urls.length && config.turn.secret) {
     servers.push(sharedSecret(config.turn.urls, config.turn.secret, userId, config.turn.ttl));
-  } else {
+  } else if (!hasExpress()) {
     servers.push(sharedSecret(OPEN_RELAY.urls, OPEN_RELAY.secret, userId, config.turn.ttl));
+  }
+  if (hasExpress()) {
+    const { urls, username, password } = config.turn.expressturn;
+    servers.push({ urls, username, credential: password });
   }
   return servers;
 }

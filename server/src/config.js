@@ -15,6 +15,13 @@ export const config = {
     // Hosted TURN relays with free tiers (see FREE-HOSTING.md).
     cloudflare: { keyId: env.CLOUDFLARE_TURN_KEY_ID || '', token: env.CLOUDFLARE_TURN_API_TOKEN || '' },
     metered: { app: env.METERED_TURN_APP || '', apiKey: env.METERED_TURN_API_KEY || '' },
+    // ExpressTURN: free plan with a fixed username and password (no card).
+    expressturn: {
+      username: env.EXPRESSTURN_USERNAME || '',
+      password: env.EXPRESSTURN_PASSWORD || '',
+      urls: (env.EXPRESSTURN_URLS || 'turn:relay1.expressturn.com:3478?transport=udp,turn:relay1.expressturn.com:3478?transport=tcp,turns:relay1.expressturn.com:443?transport=tcp')
+        .split(',').map((s) => s.trim()).filter(Boolean),
+    },
   },
   stunUrls: (env.STUN_URLS || 'stun:stun.l.google.com:19302').split(',').map((s) => s.trim()).filter(Boolean),
   maxUploadMb: Number(env.MAX_UPLOAD_MB || 50),
