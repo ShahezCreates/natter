@@ -3,6 +3,7 @@
 // either the service account JSON itself or a path to the file.
 import fs from 'node:fs';
 import jwt from 'jsonwebtoken';
+import webpush from 'web-push';
 import { db } from './db.js';
 
 let account = null;
@@ -35,6 +36,41 @@ export async function saveToken(userId, token, platform = 'android') {
   await db.run('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at', String(token).slice(0, 4096), userId, platform, Date.now());
 }
 
+// ---- Web push (website pop-ups while the tab is in the background or closed) ----
+// Standard Web Push with VAPID keys: no Firebase needed. The keys are made once
+// and kept in the database (or set WEB_PUSH_PUBLIC_KEY / WEB_PUSH_PRIVATE_KEY).
+let vapid = null;
+export async function webPushKey() {
+  if (vapid) return vapid.publicKey;
+  let keys = process.env.WEB_PUSH_PUBLIC_KEY && process.env.WEB_PUSH_PRIVATE_KEY
+    ? { publicKey: process.env.WEB_PUSH_PUBLIC_KEY, privateKey: process.env.WEB_PUSH_PRIVATE_KEY } : null;
+  if (!keys) {
+    const row = await db.get("SELECT value FROM app_settings WHERE key = 'vapid'");
+    if (row) keys = JSON.parse(row.value);
+    else {
+      keys = webpush.generateVAPIDKeys();
+      await db.run("INSERT INTO app_settings (key, value) VALUES ('vapid', ?) ON CONFLICT (key) DO NOTHING", JSON.stringify(keys));
+      keys = JSON.parse((await db.get("SELECT value FROM app_settings WHERE key = 'vapid'")).value); // another server may have won
+    }
+  }
+  vapid = keys;
+  return vapid.publicKey;
+}
+
+async function sendWeb(token, payload, ttlSeconds) {
+  await webPushKey();
+  try {
+    await webpush.sendNotification(JSON.parse(token), JSON.stringify(payload), {
+      TTL: ttlSeconds, urgency: 'high',
+      vapidDetails: { subject: 'mailto:noreply@pingd.app', publicKey: vapid.publicKey, privateKey: vapid.privateKey },
+    });
+  } catch (e) {
+    // The browser unsubscribed or the subscription expired.
+    if (e.statusCode === 404 || e.statusCode === 410 || e instanceof SyntaxError) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
+    else console.warn('[push] web push failed:', e.statusCode || e.message);
+  }
+}
+
 export async function dropToken(userId, token) {
   await db.run('DELETE FROM push_tokens WHERE user_id = ? AND token = ?', userId, String(token));
 }
@@ -44,11 +80,19 @@ export async function dropToken(userId, token) {
 // Answer and Decline, rings until answered) and messages stack per chat.
 // data.kind: 'call' | 'call_end' | 'missed' | 'message'
 export async function pushTo(userId, { ttlSeconds = 3600, ...data }) {
-  if (!account) return;
-  const tokens = (await db.all('SELECT token FROM push_tokens WHERE user_id = ?', userId)).map((r) => r.token);
-  if (!tokens.length) return;
+  const rows = await db.all('SELECT token, platform FROM push_tokens WHERE user_id = ?', userId);
+  if (!rows.length) return;
   const payload = Object.fromEntries(Object.entries({ ...data, sentAt: Date.now() })
     .filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v).slice(0, 1000)]));
+  const web = rows.filter((r) => r.platform === 'web').map((r) => r.token);
+  const android = account ? rows.filter((r) => r.platform !== 'web').map((r) => r.token) : [];
+  await Promise.all([
+    ...web.map((token) => sendWeb(token, payload, ttlSeconds).catch((e) => console.warn('[push] web push failed:', e.message))),
+    android.length && sendAndroid(android, payload, ttlSeconds),
+  ]);
+}
+
+async function sendAndroid(tokens, payload, ttlSeconds) {
   try {
     const auth = await accessToken();
     await Promise.all(tokens.map(async (token) => {

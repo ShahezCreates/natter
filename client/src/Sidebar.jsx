@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { useStore, openChat, logout, previewOf, updateProfile } from './store.js';
 import Avatar from './Avatar.jsx';
@@ -9,6 +9,7 @@ import { displayName, timeLabel } from './util.js';
 import { Plus, Logout, Check, Shield, Download } from './Icons.jsx';
 import Admin from './Admin.jsx';
 import { setToken } from './api.js';
+import { notifyPermission, enableNotifications, onNotifyChange } from './notify.js';
 
 export default function Sidebar() {
   const { me, chats, online, activeChat, typing, connected } = useStore();
@@ -57,6 +58,7 @@ export default function Sidebar() {
           <Download size={18} /> Get the Android app
         </a>
       )}
+      <NotifyBanner />
       {editing && <Profile me={me} onClose={() => setEditing(false)} />}
       {admin && <Admin me={me} onClose={() => setAdmin(false)} />}
       {adding && (
@@ -158,5 +160,22 @@ function PasswordChange() {
         <button type="button" disabled={!current || next.length < 8} onClick={change}>Change password</button>
       </div>
     </>
+  );
+}
+
+// Like WhatsApp Web: ask once, from a click, to show pop-ups for new messages.
+function NotifyBanner() {
+  const [perm, setPerm] = useState(notifyPermission());
+  const [hidden, setHidden] = useState(() => localStorage.getItem('natter.notifyBannerHidden') === '1');
+  useEffect(() => onNotifyChange(setPerm), []);
+  if (perm !== 'default' || hidden) return null;
+  return (
+    <div className="notify-banner">
+      <span>🔔 Get a pop-up for every new message, even when {APP_NAME} is in the background.</span>
+      <div>
+        <button className="cta small" onClick={() => enableNotifications()}>Turn on</button>
+        <button className="link-btn" onClick={() => { localStorage.setItem('natter.notifyBannerHidden', '1'); setHidden(true); }}>Not now</button>
+      </div>
+    </div>
   );
 }

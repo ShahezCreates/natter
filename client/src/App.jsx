@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getToken, setToken } from './api.js';
-import { connect, useStore } from './store.js';
+import { connect, useStore, openChat, getState } from './store.js';
 import { calls } from './calls.js';
 import { setupNotifications } from './notify.js';
 import Login from './Login.jsx';
@@ -37,7 +37,7 @@ export default function App() {
     if (!user.name) { setMe(user); setLoading(false); return; }
     const socket = await connect(user);
     calls.init(socket);
-    setupNotifications();
+    setupNotifications({ onOpenChat: (peer) => openChat(getState().chats[peer]?.user || { id: peer }) });
     setMe(user);
     setLoading(false);
   }

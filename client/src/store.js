@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
 import { api, getToken, uploadFile } from './api.js';
-import { notify } from './notify.js';
+import { notify, stopWebPush } from './notify.js';
 import { calls } from './calls.js';
 import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken } from './native.js';
 import { openDb, persistStorage } from './idb.js';
@@ -200,7 +200,7 @@ function afterIncoming(m, count) {
   const peer = m.from;
   if (state.typing[peer]) set((s) => ({ typing: { ...s.typing, [peer]: 0 } }));
   if (state.activeChat === peer && document.visibilityState === 'visible') markRead(peer);
-  else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`);
+  else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`, { peer });
 }
 
 export async function logout() {
@@ -208,6 +208,8 @@ export async function logout() {
   const pushToken = getPushToken();
   if (pushToken) await Promise.race([api('/api/push/unregister', { method: 'POST', body: { token: pushToken } }).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   await setNativeSession(null);
+  await stopWebPush();
+  localStorage.removeItem('natter.pushToken');
   const server = localStorage.getItem('natter.server');
   localStorage.removeItem('natter.token');
   if (server) localStorage.setItem('natter.server', server);

@@ -105,7 +105,7 @@ test('messages are relayed, never stored on the server', async () => {
   bob.socket.emit('message:read', { chatWith: alice.user.id, ids: ['m1'] });
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
-  assert.deepEqual(tables.sort(), ['push_tokens', 'reserved_usernames', 'users']);
+  assert.deepEqual(tables.sort(), ['app_settings', 'push_tokens', 'reserved_usernames', 'users']);
 });
 
 test('offline phone gets queued messages on reconnect, then the queue is gone', async () => {
