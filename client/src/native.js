@@ -82,3 +82,16 @@ async function askFullScreenOnce() {
     quiet(Pingd.openFullScreenSettings());
   }
 }
+
+// For the "Test notifications" button: what this phone has set up.
+export async function localPushStatus() {
+  if (!isNative) return { native: false };
+  let permission = 'unknown';
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+    permission = (await PushNotifications.checkPermissions()).receive;
+  } catch {}
+  const fullScreen = await Pingd?.fullScreenStatus().then((r) => r.allowed).catch(() => null);
+  return { native: true, builtWithFirebase: PUSH_ENABLED, permission, registered: !!getPushToken(), fullScreen };
+}
+export const openNotificationSettings = () => quiet(Pingd?.openFullScreenSettings());

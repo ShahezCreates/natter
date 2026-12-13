@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { useStore, openChat, previewOf } from './store.js';
 import Avatar from './Avatar.jsx';
 import Wordmark from './Wordmark.jsx';
 import ProfileTab from './ProfileTab.jsx';
 import CallsTab from './CallsTab.jsx';
-import { APK_URL } from './brand.js';
+import { APP_NAME, APK_URL } from './brand.js';
+import { notifyPermission, enableNotifications, onNotifyChange } from './notify.js';
 import { isNative } from './native.js';
 import { displayName, timeLabel } from './util.js';
 import { Plus, Check, Download, Chats, Phone, User } from './Icons.jsx';
@@ -60,6 +61,7 @@ export default function Sidebar() {
         </a>
       )}
       {tab === 'chats' && <>
+      <NotifyBanner />
       {adding && (
         <form className="new-chat pop" onSubmit={startChat}>
           <label className="phone-field small">
@@ -111,5 +113,22 @@ export default function Sidebar() {
         ))}
       </nav>
     </aside>
+  );
+}
+
+// Like WhatsApp Web: ask once, from a click, to show pop-ups for new messages.
+function NotifyBanner() {
+  const [perm, setPerm] = useState(notifyPermission());
+  const [hidden, setHidden] = useState(() => localStorage.getItem('natter.notifyBannerHidden') === '1');
+  useEffect(() => onNotifyChange(setPerm), []);
+  if (perm !== 'default' || hidden) return null;
+  return (
+    <div className="notify-banner">
+      <span>🔔 Get a pop-up for every new message, even when {APP_NAME} is in the background.</span>
+      <div>
+        <button className="cta small" onClick={() => enableNotifications()}>Turn on</button>
+        <button className="link-btn" onClick={() => { localStorage.setItem('natter.notifyBannerHidden', '1'); setHidden(true); }}>Not now</button>
+      </div>
+    </div>
   );
 }

@@ -8,7 +8,8 @@ import Admin from './Admin.jsx';
 import { squarePhoto } from './photo.js';
 import { THEMES, getTheme, setTheme } from './theme.js';
 import { APP_NAME, APK_URL } from './brand.js';
-import { isNative } from './native.js';
+import { isNative, localPushStatus } from './native.js';
+import { notifyPermission } from './notify.js';
 import { Camera, Pencil, Copy, Star, Shield, Logout, Download, Moon, Check, Close, Back } from './Icons.jsx';
 
 const ABOUT_IDEAS = ['Available', 'Busy', 'At school', 'At work', 'In a meeting', 'Sleeping 😴', 'Battery about to die 🔋', 'Only urgent calls'];
@@ -74,6 +75,7 @@ export default function ProfileTab() {
         </button>
       )}
       <PasswordChange />
+      <TestNotifications />
       {!isNative && (
         <a className="setting tappable" href={APK_URL} download="pingd.apk" rel="noopener">
           <span className="setting-label"><Download size={18} /> Get the Android app</span><span className="chev">›</span>
@@ -177,5 +179,39 @@ function PasswordChange() {
         <button disabled={!current || next.length < 8}>Change password</button>
       </div>
     </form>
+  );
+}
+
+// Checks every link in the chain and sends a test notification.
+function TestNotifications() {
+  const [lines, setLines] = useState(null);
+  async function run() {
+    setLines(['Checking…']);
+    const out = [];
+    const local = await localPushStatus();
+    if (local.native) {
+      if (!local.builtWithFirebase) out.push('✗ This copy of the app was built without Firebase. Install the latest pingd.apk.');
+      if (local.permission !== 'granted') out.push('✗ Notifications are turned off for pingd. Turn them on in Android Settings → Apps → pingd → Notifications.');
+      if (!local.registered && local.builtWithFirebase && local.permission === 'granted') out.push('✗ This phone has not registered for notifications yet. Close and reopen the app.');
+      if (local.fullScreen === false) out.push('• Full-screen calls are off (Settings → Apps → pingd → allow full screen notifications).');
+    } else if (notifyPermission() !== 'granted') {
+      out.push('✗ Pop-ups are not turned on in this browser yet. Use "Turn on" in the banner, or allow notifications for this site.');
+    }
+    try {
+      const s = await api('/api/push/test', { method: 'POST', body: { delaySeconds: 8 } });
+      if (local.native && !s.androidPush) out.push('✗ The server is missing Firebase (FIREBASE_SERVICE_ACCOUNT on Render).');
+      const n = local.native ? s.devices.android : s.devices.web;
+      out.push(`${n ? '✓' : '✗'} The server knows ${n} ${local.native ? 'phone' : 'browser'}${n === 1 ? '' : 's'} for your account.`);
+      if (n) out.push(`Now ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}. A test notification should arrive in about 8 seconds.`);
+    } catch (e) {
+      out.push(`✗ Could not reach the server: ${e.message}`);
+    }
+    setLines(out);
+  }
+  return (
+    <div className="test-notify">
+      <button type="button" className="secondary" onClick={run}>Test notifications</button>
+      {lines && <ul>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+    </div>
   );
 }

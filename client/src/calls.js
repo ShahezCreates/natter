@@ -172,7 +172,7 @@ class CallManager {
     }
     if (!screenOff()) hideNativeCall(c.callId);
     const kind = c.media === 'video' ? 'video' : 'voice';
-    notify(`${c.peer?.name || c.peer?.username}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true });
+    notify(`${c.peer?.name || c.peer?.username}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true, peer: c.peer?.id, kind: 'call' });
   }
 
   // mode: 'hold' (hold current call and answer) | 'end' (end current call and answer)
