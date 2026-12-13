@@ -35,30 +35,27 @@ export async function saveToken(userId, token, platform = 'android') {
   await db.run('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at', String(token).slice(0, 4096), userId, platform, Date.now());
 }
 
-// notification: { title, body, channel, tag, ttlSeconds }
-export async function pushTo(userId, { title, body, channel = 'messages', tag, ttlSeconds = 3600, data = {} }) {
+export async function dropToken(userId, token) {
+  await db.run('DELETE FROM push_tokens WHERE user_id = ? AND token = ?', userId, String(token));
+}
+
+// Sends a data-only, high-priority message. The Android app draws the
+// notification itself, so a call can ring like a phone call (full screen,
+// Answer and Decline, rings until answered) and messages stack per chat.
+// data.kind: 'call' | 'call_end' | 'missed' | 'message'
+export async function pushTo(userId, { ttlSeconds = 3600, ...data }) {
   if (!account) return;
   const tokens = (await db.all('SELECT token FROM push_tokens WHERE user_id = ?', userId)).map((r) => r.token);
   if (!tokens.length) return;
+  const payload = Object.fromEntries(Object.entries({ ...data, sentAt: Date.now() })
+    .filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v).slice(0, 1000)]));
   try {
     const auth = await accessToken();
     await Promise.all(tokens.map(async (token) => {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
         method: 'POST',
         headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ message: {
-          token,
-          data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])),
-          android: {
-            priority: 'HIGH', ttl: `${ttlSeconds}s`,
-            notification: {
-              title, body, channel_id: channel, tag, visibility: 'PUBLIC',
-              sound: channel === 'calls' ? 'ringtone.wav' : 'default',
-              notification_priority: channel === 'calls' ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
-              default_vibrate_timings: true,
-            },
-          },
-        } }),
+        body: JSON.stringify({ message: { token, data: payload, android: { priority: 'HIGH', ttl: `${ttlSeconds}s` } } }),
       });
       if (res.status === 404 || res.status === 400) {
         const err = await res.json().catch(() => ({}));

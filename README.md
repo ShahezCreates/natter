@@ -90,6 +90,13 @@ link or your own domain.
 3. In Firebase: Project settings → Service accounts → *Generate new private key*. Give that JSON
    to the server as `FIREBASE_SERVICE_ACCOUNT` (the JSON itself or a path to the file).
 
+With Firebase set up, the app draws its own notifications, like a phone or WhatsApp call:
+- **Calls** ring with the pingd ringtone until answered, declined or stopped, show full screen over
+  the lock screen, and have *Answer* and *Decline* buttons. Decline works without opening the app.
+  On Android 14 and later the app asks once to allow full-screen notifications.
+- **Missed calls** and **messages** appear in the notification bar, messages stacked per chat.
+  Opening the app clears them.
+
 Without Firebase the app still works, but calls only ring while it is open.
 
 Build locally instead: install Android Studio, then `cd client && npm run android:sync` and open

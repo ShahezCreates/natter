@@ -8,6 +8,7 @@ let realtime;
 const app = createApp({
   isOnline: (id) => realtime?.isOnline(id),
   disconnectUser: (id, opts) => realtime?.disconnectUser(id, opts),
+  declineCall: (id, callId) => realtime?.declineCall(id, callId),
 });
 const server = http.createServer(app);
 realtime = createRealtime(server);

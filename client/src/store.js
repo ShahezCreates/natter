@@ -4,7 +4,8 @@ import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
 import { api, getToken, uploadFile } from './api.js';
 import { notify } from './notify.js';
-import { getServer, setupPush } from './native.js';
+import { calls } from './calls.js';
+import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken } from './native.js';
 import { openDb, persistStorage } from './idb.js';
 
 const listeners = new Set();
@@ -182,6 +183,12 @@ export async function connect(me) {
     setTimeout(() => set((s) => ({ typing: { ...s.typing } })), 3100);
   });
   setupPush((token) => api('/api/push/register', { method: 'POST', body: { token, platform: 'android' } }).catch(() => {}));
+  setNativeSession(getToken());
+  // Taps on notifications: open the chat, or answer the call.
+  onNotificationAction(({ action, peer, callId }) => {
+    if (action === 'answer' && callId) calls.answerFromNotification(callId);
+    else if (action === 'chat' && peer) openChat(state.chats[peer]?.user || { id: peer });
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.activeChat) markRead(state.activeChat);
   });
@@ -196,7 +203,11 @@ function afterIncoming(m, count) {
   else notify(state.chats[peer]?.user?.name || 'New message', count > 1 ? `${count} new messages` : previewOf(m), `msg-${peer}`);
 }
 
-export function logout() {
+export async function logout() {
+  // This phone stops getting calls and messages for the account.
+  const pushToken = getPushToken();
+  if (pushToken) await Promise.race([api('/api/push/unregister', { method: 'POST', body: { token: pushToken } }).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  await setNativeSession(null);
   const server = localStorage.getItem('natter.server');
   localStorage.removeItem('natter.token');
   if (server) localStorage.setItem('natter.server', server);

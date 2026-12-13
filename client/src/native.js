@@ -1,6 +1,6 @@
 import { APP_NAME } from './brand.js';
 // Bits that differ between the web app and the Android app (Capacitor).
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export const isNative = Capacitor.isNativePlatform();
 const SERVER_KEY = 'natter.server';
@@ -27,24 +27,58 @@ export async function checkServer(url) {
 // which no try/catch here can stop. The build sets VITE_PUSH=1 when Firebase is in.
 const PUSH_ENABLED = import.meta.env.VITE_PUSH === '1';
 
+const PUSH_TOKEN_KEY = 'natter.pushToken';
+export const getPushToken = () => localStorage.getItem(PUSH_TOKEN_KEY);
+
 export async function setupPush(registerToken) {
   if (!isNative || !PUSH_ENABLED) return;
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');
-    await PushNotifications.createChannel({
-      id: 'calls', name: 'Incoming calls', description: 'Rings when someone calls you',
-      importance: 5, visibility: 1, sound: 'ringtone.wav', vibration: true, lights: true,
-    });
-    await PushNotifications.createChannel({ id: 'messages', name: 'Messages', importance: 4, visibility: 0, vibration: true });
     let perm = await PushNotifications.checkPermissions();
     if (perm.receive !== 'granted') perm = await PushNotifications.requestPermissions();
     if (perm.receive !== 'granted') return;
-    PushNotifications.addListener('registration', ({ value }) => registerToken(value));
+    PushNotifications.addListener('registration', ({ value }) => {
+      localStorage.setItem(PUSH_TOKEN_KEY, value);
+      registerToken(value);
+    });
     PushNotifications.addListener('registrationError', (e) => console.warn('push registration failed', e));
     await PushNotifications.register();
+    askFullScreenOnce();
   } catch (e) {
     // Built without Firebase (google-services.json): the app works, but
     // calls only ring while it is open.
     console.warn('push unavailable', e);
+  }
+}
+
+// ---- Native call and message notifications (Android) ----
+// The app draws them itself (see PingdNotifications.java): calls ring full
+// screen with Answer and Decline, messages stack per chat.
+const Pingd = isNative ? registerPlugin('Pingd') : null;
+const quiet = (p) => p?.catch?.(() => {});
+
+// So Decline on a ringing notification can reach the server while the app is closed.
+export const setNativeSession = (token) => quiet(Pingd?.setSession({ server: getServer(), token: token || null }));
+// The app is showing this call on screen: silence the ringing notification.
+export const hideNativeCall = (callId) => quiet(Pingd?.hideCall({ callId }));
+
+// Answer / open-chat taps on notifications, including the one that started the app.
+export async function onNotificationAction(handler) {
+  if (!Pingd) return;
+  Pingd.addListener('action', (a) => a?.action && handler(a));
+  const first = await Pingd.takeAction().catch(() => null);
+  if (first?.action) handler(first);
+}
+
+// Android 14+ asks the user before an app may show a full-screen call over the
+// lock screen. Ask once; without it calls still ring as a banner.
+const FULLSCREEN_ASKED = 'natter.fullscreenAsked';
+async function askFullScreenOnce() {
+  if (!Pingd || localStorage.getItem(FULLSCREEN_ASKED)) return;
+  const { allowed } = await Pingd.fullScreenStatus().catch(() => ({ allowed: true }));
+  if (allowed) return;
+  localStorage.setItem(FULLSCREEN_ASKED, '1');
+  if (confirm(`Let ${APP_NAME} show incoming calls on the full screen, even when your phone is locked? Turn on "Allow full screen notifications" on the next screen.`)) {
+    quiet(Pingd.openFullScreenSettings());
   }
 }
