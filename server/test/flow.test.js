@@ -105,7 +105,7 @@ test('messages are relayed, never stored on the server', async () => {
   bob.socket.emit('message:read', { chatWith: alice.user.id, ids: ['m1'] });
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
-  assert.deepEqual(tables.sort(), ['push_tokens', 'reserved_usernames', 'users']);
+  assert.deepEqual(tables.sort(), ['devices', 'push_tokens', 'reserved_usernames', 'users']);
 });
 
 test('profile photo: set, seen by friends, removed', async () => {
@@ -273,4 +273,62 @@ test('an old phone-number database is reset to the new accounts', async () => {
     "const { db } = await import(process.argv[1]); console.log(JSON.stringify(await db.all('SELECT * FROM users')));",
     new URL('../src/db.js', import.meta.url).href], { env: { ...process.env, DB_PATH: file } }).toString();
   assert.match(out, /\[\]\s*$/);
+});
+
+test('every device of an account gets messages, even ones that were closed', async () => {
+  const dev = (token, deviceId) => {
+    const s = connect(base, { auth: { token, deviceId }, transports: ['websocket'], forceNew: true });
+    sockets.push(s);
+    return s;
+  };
+  const opened = (s) => new Promise((r) => (s.connected ? r(s) : s.once('connect', () => r(s))));
+  const dana = await login('dana', 'Dana');
+  const erin = await login('erin', 'Erin');
+  // Their first connections were from a device they no longer use.
+  for (const u of [dana, erin]) { await new Promise((r) => u.socket.emit('device:leave', r)); u.socket.close(); }
+  // Dana uses a phone and the website; Erin uses one phone.
+  const danaPhone = await opened(dev(dana.token, 'dana-phone'));
+  const danaWeb = await opened(dev(dana.token, 'dana-web'));
+  const erinPhone = await opened(dev(erin.token, 'erin-phone'));
+  danaPhone.close();
+  await new Promise((r) => setTimeout(r, 50));
+
+  // Erin writes while Dana's phone is closed: the website gets it now...
+  const live = once(danaWeb, 'message:new');
+  await emit(erinPhone, 'message:send', { to: dana.user.id, id: 'md1', type: 'text', body: 'hi dana' });
+  assert.equal((await live).body, 'hi dana');
+  // ...and Dana answers from the website: Erin gets it, Dana's phone will too.
+  const toErin = once(erinPhone, 'message:new');
+  await emit(danaWeb, 'message:send', { to: erin.user.id, id: 'md2', type: 'text', body: 'hey erin' });
+  assert.equal((await toErin).body, 'hey erin');
+
+  // Dana's phone opens again and catches up on both messages.
+  const phone2 = dev(dana.token, 'dana-phone');
+  const batch = await new Promise((r) => phone2.on('sync', (items, ack) => { ack(); r(items); }));
+  assert.deepEqual(batch.filter((b) => b.event === 'message:new').map((b) => b.payload.id), ['md1', 'md2']);
+  await opened(phone2);
+
+  // A photo Erin sends waits until both of Dana's devices have it, and Dana's
+  // other device can fetch the photos Dana sends too.
+  const form = new FormData();
+  form.append('to', dana.user.id);
+  form.append('file', new Blob(['pic'], { type: 'image/jpeg' }), 'p.jpg');
+  const info = await fetch(base + '/api/relay', { method: 'POST', headers: { authorization: `Bearer ${erin.token}`, 'x-device-id': 'erin-phone' }, body: form }).then((r) => r.json());
+  const fetchAs = (token, deviceId) => fetch(`${base}/api/relay/${info.fileId}`, { headers: { authorization: `Bearer ${token}`, 'x-device-id': deviceId } });
+  assert.equal(await (await fetchAs(dana.token, 'dana-web')).text(), 'pic');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await (await fetchAs(dana.token, 'dana-phone')).text(), 'pic', 'still there for the second device');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fetchAs(dana.token, 'dana-phone')).status, 404, 'gone once every device has it');
+
+  // Logging out on a device stops the server holding messages for it.
+  await new Promise((r) => phone2.emit('device:leave', r));
+  phone2.close();
+  await emit(erinPhone, 'message:send', { to: dana.user.id, id: 'md3', type: 'text', body: 'bye' });
+  const again = dev(dana.token, 'dana-phone');
+  let synced = false;
+  again.on('sync', () => { synced = true; });
+  await opened(again);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(synced, false);
 });

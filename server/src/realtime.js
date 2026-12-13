@@ -5,10 +5,12 @@ import { db, getUser } from './db.js';
 import { verifyToken } from './app.js';
 import { pushTo } from './push.js';
 import { previewOf } from './preview.js';
+import { cleanDeviceId, touchDevice, devicesOf, forgetDevice, forgetUser } from './devices.js';
 
 // Chats are never stored on the server. Messages, receipts and deletions are
-// passed straight to the other phone, which saves them. If that phone is
-// offline they wait in this server's memory only until it reconnects, and are
+// passed straight to every phone and browser of the people in the chat (the
+// sender's other devices too), and each one saves them. A device that is
+// closed gets them from this server's memory when it reconnects; they are
 // lost if the server restarts before then.
 const MESSAGE_TYPES = new Set(['text', 'sticker', 'image', 'video', 'audio', 'voice', 'file']);
 const RECONNECT_GRACE_MS = 20000;
@@ -20,23 +22,40 @@ export function createRealtime(httpServer) {
   const io = new Server(httpServer, { cors: { origin: config.corsOrigin }, maxHttpBufferSize: 2e6 });
   const online = new Map(); // userId -> Set(socketId)
   const calls = new Map(); // callId -> call
-  const queues = new Map(); // userId -> [{ event, payload }] waiting for an offline phone
+  // `${userId}|${deviceId}` -> [{ event, payload }] waiting for a closed device.
+  // `${userId}|*` holds what arrives before the account has any device yet.
+  const queues = new Map();
 
   const isOnline = (userId) => (online.get(userId)?.size || 0) > 0;
   const room = (userId) => `user:${userId}`;
+  const deviceRoom = (userId, deviceId) => `dev:${userId}:${deviceId}`;
+  const deviceOnline = (userId, deviceId) => (io.sockets.adapter.rooms.get(deviceRoom(userId, deviceId))?.size || 0) > 0;
 
-  // Send now if the user is connected, otherwise hold in memory until they are.
-  function deliver(userId, event, payload) {
-    if (isOnline(userId)) {
-      io.to(room(userId)).emit(event, payload);
-      return true;
-    }
-    const q = queues.get(userId) || [];
+  function enqueue(key, event, payload) {
+    const q = queues.get(key) || [];
     q.push({ event, payload });
     if (q.length > MAX_QUEUE) q.splice(0, q.length - MAX_QUEUE);
-    queues.set(userId, q);
-    return false;
+    queues.set(key, q);
   }
+
+  // Send to every device of the user: now if it is connected, otherwise held
+  // in memory until it reconnects. `exceptDevice` skips the device that sent it.
+  function deliver(userId, event, payload, { exceptDevice } = {}) {
+    const devices = devicesOf(userId).filter((d) => d !== exceptDevice);
+    if (!devices.length) {
+      if (!exceptDevice) enqueue(`${userId}|*`, event, payload);
+      return false;
+    }
+    let sent = false;
+    for (const d of devices) {
+      if (deviceOnline(userId, d)) { io.to(deviceRoom(userId, d)).emit(event, payload); sent = true; }
+      else enqueue(`${userId}|${d}`, event, payload);
+    }
+    return sent;
+  }
+  // The same, for the sender's own other devices.
+  const toMyOtherDevices = (socket, event, payload) =>
+    deliver(socket.data.userId, event, payload, { exceptDevice: socket.data.deviceId });
 
   // ---------- Calls ----------
   // A user who is already on a call is never reported as "busy". The caller
@@ -94,13 +113,17 @@ export function createRealtime(httpServer) {
     verifyToken(socket.handshake.auth?.token).then((userId) => {
       if (!userId) return next(new Error('unauthorized'));
       socket.data.userId = userId;
+      socket.data.deviceId = cleanDeviceId(socket.handshake.auth?.deviceId);
       next();
     }, () => next(new Error('unavailable')));
   });
 
   io.on('connection', (socket) => {
     const me = socket.data.userId;
+    const myDevice = socket.data.deviceId;
     socket.join(room(me));
+    socket.join(deviceRoom(me, myDevice));
+    touchDevice(me, myDevice);
     if (!online.has(me)) online.set(me, new Set());
     const firstSocket = online.get(me).size === 0;
     online.get(me).add(socket.id);
@@ -108,11 +131,13 @@ export function createRealtime(httpServer) {
 
     // Hand over everything that arrived while this phone was offline. It is
     // removed from memory once the phone confirms it has saved it.
-    const pending = queues.get(me);
-    if (pending?.length) {
-      queues.delete(me);
+    const myKey = `${me}|${myDevice}`;
+    const pending = [...(queues.get(`${me}|*`) || []), ...(queues.get(myKey) || [])];
+    queues.delete(`${me}|*`);
+    queues.delete(myKey);
+    if (pending.length) {
       socket.timeout(30000).emit('sync', pending, (err) => {
-        if (err) queues.set(me, [...pending, ...(queues.get(me) || [])]);
+        if (err) queues.set(myKey, [...pending, ...(queues.get(myKey) || [])]);
       });
     }
     // Ring for calls that started while this user was offline.
@@ -130,7 +155,7 @@ export function createRealtime(httpServer) {
       if (JSON.stringify(meta || {}).length > 600_000) return ack({ error: 'Too large' });
       const env = { id: String(msg.id || crypto.randomUUID()).slice(0, 64), from: me, to, type: msg.type, body, meta, createdAt: Date.now() };
       deliver(to, 'message:new', env);
-      socket.to(room(me)).emit('message:new', env); // my other devices
+      toMyOtherDevices(socket, 'message:new', env);
       ack({ ok: true, message: env });
       // Always pushed: the phone may be connected but in the background. The
       // app shows it only when it is not open on the screen.
@@ -154,7 +179,7 @@ export function createRealtime(httpServer) {
       if (!chatWith || !Array.isArray(ids) || !ids.length) return;
       const now = Date.now();
       deliver(String(chatWith), 'message:status', { ids: ids.slice(0, 1000).map(String), peer: me, readAt: now, deliveredAt: now });
-      socket.to(room(me)).emit('message:status', { ids, peer: String(chatWith), readAt: now, mine: false });
+      toMyOtherDevices(socket, 'message:status', { ids: ids.slice(0, 1000).map(String), peer: String(chatWith), readAt: now, mine: false });
     });
 
     // Delete for everyone: tell the other phone to replace it with a placeholder.
@@ -162,7 +187,7 @@ export function createRealtime(httpServer) {
       if (!id || !to) return ack({ error: 'Cannot delete' });
       const update = { id: String(id), from: me, to: String(to), type: 'deleted' };
       deliver(String(to), 'message:update', update);
-      socket.to(room(me)).emit('message:update', update);
+      toMyOtherDevices(socket, 'message:update', update);
       ack({ ok: true });
     });
 
@@ -173,7 +198,7 @@ export function createRealtime(httpServer) {
       const e = typeof emoji === 'string' ? [...emoji].slice(0, 8).join('') : '';
       const update = { id: String(id), from: me, to: String(to), type: 'reaction', emoji: e };
       deliver(String(to), 'message:update', update);
-      socket.to(room(me)).emit('message:update', update);
+      toMyOtherDevices(socket, 'message:update', update);
       ack({ ok: true });
     });
     socket.on('message:edit', ({ id, to, body } = {}, ack = () => {}) => {
@@ -181,8 +206,15 @@ export function createRealtime(httpServer) {
       if (!id || !to || !text.trim()) return ack({ error: 'Cannot edit' });
       const update = { id: String(id), from: me, to: String(to), type: 'edited', body: text, editedAt: Date.now() };
       deliver(String(to), 'message:update', update);
-      socket.to(room(me)).emit('message:update', update);
+      toMyOtherDevices(socket, 'message:update', update);
       ack({ ok: true, editedAt: update.editedAt });
+    });
+
+    // Logging out on this device: stop holding messages for it.
+    socket.on('device:leave', (ack = () => {}) => {
+      forgetDevice(me, myDevice);
+      queues.delete(myKey);
+      if (typeof ack === 'function') ack();
     });
 
     socket.on('typing', ({ to } = {}) => io.to(room(String(to))).emit('typing', { from: me }));
@@ -294,7 +326,8 @@ export function createRealtime(httpServer) {
   function disconnectUser(userId, { deleted = false } = {}) {
     if (deleted) {
       for (const call of callsOf(userId)) endCall(call, 'hangup', userId);
-      queues.delete(userId);
+      for (const key of [...queues.keys()]) if (key.startsWith(`${userId}|`)) queues.delete(key);
+      forgetUser(userId);
     }
     io.to(room(userId)).emit('session:ended', { reason: deleted ? 'deleted' : 'signed-out' });
     io.in(room(userId)).disconnectSockets(true);
