@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { APP_NAME } from './brand.js';
 import Wordmark from './Wordmark.jsx';
 
-const ANDROID_URL = 'https://github.com/ShahezCreates/natter/releases/tag/android-latest';
+import { APK_URL as ANDROID_URL } from './brand.js';
 
 const STEPS = [
   {
