@@ -33,6 +33,11 @@ services:
         value: turn:staticauth.openrelay.metered.ca:80,turn:staticauth.openrelay.metered.ca:80?transport=tcp,turn:staticauth.openrelay.metered.ca:443,turns:staticauth.openrelay.metered.ca:443?transport=tcp
       - key: TURN_SECRET
         value: openrelayprojectsecret
+      # Your own free relay key (see FREE-HOSTING.md). Used before the shared one above.
+      - key: METERED_TURN_APP
+        sync: false
+      - key: METERED_TURN_API_KEY
+        sync: false
       # Push notifications for the Android app (Firebase service account JSON). Optional.
       - key: FIREBASE_SERVICE_ACCOUNT
         sync: false

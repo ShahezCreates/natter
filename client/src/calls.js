@@ -15,6 +15,10 @@ const screenOff = () => isNative && document.visibilityState !== 'visible';
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 };
 const VIDEO = (facingMode = 'user') => ({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode });
 const MAX_VIDEO_BITRATE = 2_500_000;
+// A call that has not connected by then is ended with a message, instead of
+// sitting on "Connecting…" forever.
+const CONNECT_TIMEOUT_MS = 30_000;
+const FALLBACK_ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
 
 // Opus tuning for clearer voice that survives packet loss.
 function tuneSdp(sdp) {
@@ -82,13 +86,22 @@ class CallManager {
     else stopLoop();
   }
 
+  // Relay (TURN) credentials expire, so fetch fresh ones for each call, and
+  // fall back to the last good ones if the server can't be reached.
   async getIce() {
-    if (!this.iceServers || Date.now() - this.iceFetched > 3600_000) {
-      this.iceServers = (await api('/api/ice')).iceServers;
-      this.iceFetched = Date.now();
-    }
-    return this.iceServers;
+    if (this.iceServers && Date.now() - this.iceFetched < 10 * 60_000) return this.iceServers;
+    try {
+      const { iceServers } = await api('/api/ice');
+      if (Array.isArray(iceServers) && iceServers.length) {
+        this.iceServers = iceServers;
+        this.iceFetched = Date.now();
+      }
+    } catch (e) { console.warn('could not load call servers', e); }
+    return this.iceServers || FALLBACK_ICE;
   }
+
+  // Prefetch on answer/dial so the relay list is ready when it's needed.
+  warmIce() { this.getIce().catch(() => {}); }
 
   async getMedia(media) {
     try {
@@ -104,6 +117,7 @@ class CallManager {
 
   // ----- outgoing -----
   async start(peer, media) {
+    this.warmIce();
     const localStream = await this.getMedia(media);
     const current = this.connectedCall;
     if (current) this.setHold(current.callId, true);
@@ -126,11 +140,24 @@ class CallManager {
     const call = this.calls.get(callId);
     if (!call) return;
     this.update(callId, { status: 'connecting', answeredAt: Date.now() });
-    const pc = await this.createPc(call);
-    const offer = await pc.createOffer();
-    offer.sdp = tuneSdp(offer.sdp);
-    await pc.setLocalDescription(offer);
-    this.signal(callId, { description: pc.localDescription });
+    try {
+      const pc = await this.createPc(call);
+      const offer = await pc.createOffer();
+      offer.sdp = tuneSdp(offer.sdp);
+      await pc.setLocalDescription(offer);
+      this.signal(callId, { description: pc.localDescription });
+    } catch (e) {
+      console.warn('call setup failed', e);
+      this.fail(callId);
+    }
+  }
+
+  // The call could not connect: end it on both sides and say so.
+  fail(callId) {
+    if (!this.calls.has(callId)) return;
+    this.socket.emit('call:end', { callId });
+    this.cleanup(callId, 'failed');
+    alert("Couldn't connect the call. Check your internet connection and try again.");
   }
 
   // ----- incoming -----
@@ -158,6 +185,7 @@ class CallManager {
       else if (!other.heldByMe) this.setHold(other.callId, true);
     }
     this.update(callId, { status: 'connecting' });
+    this.warmIce();
     let localStream;
     try {
       localStream = await this.getMedia(call.media === 'video' && video ? 'video' : 'audio');
@@ -173,7 +201,12 @@ class CallManager {
     }
     Object.assign(call, { localStream, answeredAt: Date.now() });
     this.focusId = callId;
-    await this.createPc(call);
+    try {
+      await this.createPc(call);
+    } catch (e) {
+      console.warn('call setup failed', e);
+      return this.fail(callId);
+    }
     this.changed();
     for (const d of (call.queued || []).splice(0)) await this.onSignal(callId, d);
   }
@@ -192,6 +225,10 @@ class CallManager {
   async createPc(call) {
     const pc = new RTCPeerConnection({ iceServers: await this.getIce(), bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 });
     call.pc = pc;
+    clearTimeout(call.connectTimer);
+    call.connectTimer = setTimeout(() => {
+      if (this.calls.get(call.callId) === call && call.status === 'connecting') this.fail(call.callId);
+    }, CONNECT_TIMEOUT_MS);
     for (const track of call.localStream.getTracks()) {
       const sender = pc.addTrack(track, call.localStream);
       if (track.kind === 'video') track.contentHint = 'motion';
@@ -207,6 +244,7 @@ class CallManager {
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
       if (s === 'connected') {
+        clearTimeout(call.connectTimer);
         this.update(call.callId, { status: 'active', reconnecting: false });
         this.tuneSenders(pc);
       } else if (s === 'disconnected') {
@@ -356,6 +394,7 @@ class CallManager {
     const call = this.calls.get(callId);
     if (!call) return;
     clearTimeout(call.restartTimer);
+    clearTimeout(call.connectTimer);
     call.pc?.close();
     call.localStream?.getTracks().forEach((t) => t.stop());
     this.calls.delete(callId);

@@ -67,7 +67,9 @@ export default function CallOverlay() {
   }
 
   const c = focused;
-  const remoteVideo = c.remoteStream?.getVideoTracks().some((t) => t.readyState === 'live');
+  // Show the other person's video only once the call has connected; before
+  // that the video is blank and Android draws a big play icon over it.
+  const remoteVideo = c.status === 'active' && c.remoteStream?.getVideoTracks().some((t) => t.readyState === 'live');
   const localVideo = c.localStream?.getVideoTracks().length > 0;
   const others = ongoing.filter((x) => x.callId !== c.callId);
 

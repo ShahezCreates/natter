@@ -11,7 +11,7 @@ import {
   normalizeUsername, validPassword, USERNAME_RULES, PASSWORD_RULES, hashPassword, verifyPassword, burnTime,
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
 } from './accounts.js';
-import { iceServersFor } from './turn.js';
+import { iceServersFor, turnSource } from './turn.js';
 import { saveToken, dropToken } from './push.js';
 import { relayDir, registerFile, getFile, dropFile } from './relay.js';
 import { cleanDeviceId, devicesOf } from './devices.js';
@@ -66,7 +66,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, turn: turnSource() }));
 
   // ---- Accounts: username + password ----
   // Wrong passwords: 8 tries per username from one address, 40 tries in all
@@ -251,7 +251,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   });
 
   // ---- Calls: STUN/TURN servers for WebRTC ----
-  app.get('/api/ice', auth, (req, res) => res.json({ iceServers: iceServersFor(req.userId) }));
+  app.get('/api/ice', auth, async (req, res) => res.json({ iceServers: await iceServersFor(req.userId) }));
 
   // Serve the built web client: landing page at /, the app at /app
   const clientDist = process.env.CLIENT_DIST || new URL('../../client/dist/', import.meta.url).pathname;

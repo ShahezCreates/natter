@@ -12,6 +12,9 @@ export const config = {
     urls: (env.TURN_URLS || '').split(',').map((s) => s.trim()).filter(Boolean),
     secret: env.TURN_SECRET || '',
     ttl: Number(env.TURN_TTL || 12 * 3600),
+    // Hosted TURN relays with free tiers (see FREE-HOSTING.md).
+    cloudflare: { keyId: env.CLOUDFLARE_TURN_KEY_ID || '', token: env.CLOUDFLARE_TURN_API_TOKEN || '' },
+    metered: { app: env.METERED_TURN_APP || '', apiKey: env.METERED_TURN_API_KEY || '' },
   },
   stunUrls: (env.STUN_URLS || 'stun:stun.l.google.com:19302').split(',').map((s) => s.trim()).filter(Boolean),
   maxUploadMb: Number(env.MAX_UPLOAD_MB || 50),
