@@ -74,10 +74,12 @@ export function createRealtime(httpServer) {
     const payload = { callId: call.id, reason, endedBy };
     io.to(room(call.callerId)).to(room(call.calleeId)).emit('call:ended', payload);
     const duration = wasActive ? Math.round((Date.now() - call.answeredAt) / 1000) : 0;
+    const caller = call.users[call.callerId];
     if (!wasActive && reason !== 'declined') {
-      // Replaces the ringing notification on the callee's phone.
-      const caller = call.users[call.callerId];
-      pushTo(call.calleeId, { title: caller?.name || caller?.username, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, channel: 'messages', tag: `call-${call.id}`, data: { kind: 'missed', from: call.callerId } });
+      // Stops the ringing on the callee's phone and leaves a missed call.
+      pushTo(call.calleeId, { kind: 'missed', callId: call.id, from: call.callerId, title: caller?.name || caller?.username, body: `Missed ${call.media === 'video' ? 'video' : 'voice'} call`, media: call.media });
+    } else if (!wasActive) {
+      pushTo(call.calleeId, { kind: 'call_end', callId: call.id, ttlSeconds: 120 });
     }
     // The call log entry is sent to both phones, which store it themselves.
     const log = {
@@ -130,10 +132,10 @@ export function createRealtime(httpServer) {
       deliver(to, 'message:new', env);
       socket.to(room(me)).emit('message:new', env); // my other devices
       ack({ ok: true, message: env });
-      if (!isOnline(to)) {
-        const sender = await getUser(me);
-        pushTo(to, { title: sender?.name || sender?.username || 'New message', body: previewOf(env), channel: 'messages', tag: `chat-${me}`, data: { kind: 'message', from: me } });
-      }
+      // Always pushed: the phone may be connected but in the background. The
+      // app shows it only when it is not open on the screen.
+      const sender = await getUser(me);
+      pushTo(to, { kind: 'message', from: me, id: env.id, title: sender?.name || sender?.username || 'New message', body: previewOf(env) });
     }));
 
     // The recipient's phone confirms it saved messages: tell the sender "delivered".
@@ -188,8 +190,9 @@ export function createRealtime(httpServer) {
       // Ring the callee's phone even if the app is closed. Opening it reconnects
       // and the server re-sends the ringing call.
       pushTo(to, {
-        title: caller?.name || caller?.username, body: `Incoming ${call.media === 'video' ? 'video' : 'voice'} call · tap to answer`,
-        channel: 'calls', tag: `call-${call.id}`, ttlSeconds: Math.ceil(config.ringTimeoutMs / 1000), data: { kind: 'call', callId: call.id, from: me },
+        kind: 'call', callId: call.id, from: me, media: call.media, title: caller?.name || caller?.username,
+        body: `Incoming ${call.media === 'video' ? 'video' : 'voice'} call`, expiresAt: call.startedAt + config.ringTimeoutMs,
+        ttlSeconds: Math.ceil(config.ringTimeoutMs / 1000),
       });
     }));
 
@@ -204,6 +207,7 @@ export function createRealtime(httpServer) {
       io.to(call.callerSocket).emit('call:accepted', { callId });
       // Stop ringing on this user's other devices.
       socket.to(room(me)).emit('call:taken', { callId });
+      pushTo(me, { kind: 'call_end', callId, ttlSeconds: 120 });
     });
 
     socket.on('call:decline', ({ callId } = {}) => {
@@ -277,5 +281,13 @@ export function createRealtime(httpServer) {
     io.in(room(userId)).disconnectSockets(true);
   }
 
-  return { io, isOnline, deliver, disconnectUser };
+  // Decline button on the ringing notification: the app may not be running.
+  function declineCall(userId, callId) {
+    const call = calls.get(callId);
+    if (!call || call.calleeId !== userId || call.state !== 'ringing') return false;
+    endCall(call, 'declined', userId);
+    return true;
+  }
+
+  return { io, isOnline, deliver, disconnectUser, declineCall };
 }

@@ -6,6 +6,11 @@ import { useSyncExternalStore } from 'react';
 import { api } from './api.js';
 import { playLoop, stopLoop, playEndTone } from './sounds.js';
 import { notify } from './notify.js';
+import { isNative, hideNativeCall } from './native.js';
+
+// On Android a call that comes in while the app is in the background rings
+// through its notification, so the app itself stays quiet until it is opened.
+const screenOff = () => isNative && document.visibilityState !== 'visible';
 
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 };
 const VIDEO = (facingMode = 'user') => ({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode });
@@ -44,6 +49,18 @@ class CallManager {
       if (ids.length) socket.emit('call:rejoin', { callIds: ids });
     });
     setInterval(() => this.pollStats(), 2000);
+    document.addEventListener('visibilitychange', () => {
+      if (!screenOff()) for (const c of this.list) if (c.status === 'incoming') hideNativeCall(c.callId);
+      this.syncSounds();
+    });
+  }
+
+  // Answer tapped on the ringing notification. The app may still be
+  // connecting, so answer as soon as the call shows up.
+  answerFromNotification(callId) {
+    const call = this.calls.get(callId);
+    if (call?.status === 'incoming') return this.accept(callId);
+    this.autoAnswer = { callId, until: Date.now() + 60_000 };
   }
 
   // ----- store plumbing -----
@@ -60,7 +77,7 @@ class CallManager {
     const inCall = calls.some((c) => ['connecting', 'active'].includes(c.status));
     const incoming = calls.some((c) => c.status === 'incoming');
     const outgoingRinging = calls.some((c) => c.direction === 'outgoing' && c.status === 'ringing');
-    if (incoming) playLoop(inCall ? 'waiting' : 'ringtone');
+    if (incoming && !(screenOff() && !inCall)) playLoop(inCall ? 'waiting' : 'ringtone');
     else if (outgoingRinging) playLoop('ringback');
     else stopLoop();
   }
@@ -122,6 +139,11 @@ class CallManager {
     this.calls.set(c.callId, this.newCall({ ...c, status: 'incoming' }));
     if (!this.focused) this.focusId = c.callId;
     this.changed();
+    if (this.autoAnswer?.callId === c.callId && Date.now() < this.autoAnswer.until) {
+      this.autoAnswer = null;
+      return this.accept(c.callId);
+    }
+    if (!screenOff()) hideNativeCall(c.callId);
     const kind = c.media === 'video' ? 'video' : 'voice';
     notify(`${c.peer?.name || c.peer?.username}`, c.waiting ? `Call waiting: incoming ${kind} call` : `Incoming ${kind} call`, `call-${c.callId}`, { requireInteraction: true });
   }
@@ -330,6 +352,7 @@ class CallManager {
   }
 
   cleanup(callId, reason, silent = false) {
+    hideNativeCall(callId);
     const call = this.calls.get(callId);
     if (!call) return;
     clearTimeout(call.restartTimer);

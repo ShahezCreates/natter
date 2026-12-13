@@ -62,7 +62,9 @@ jobs:
           name: pingd-android
           path: pingd.apk
 
+      # Only builds of main replace the download; other branches are test builds.
       - name: Publish to the "android-latest" release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

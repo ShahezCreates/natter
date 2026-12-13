@@ -27,7 +27,7 @@ globalThis.fetch = async (url, opts) => {
 const { createApp } = await import('../src/app.js');
 const { createRealtime } = await import('../src/realtime.js');
 let rt;
-const server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id) }));
+const server = http.createServer(createApp({ isOnline: (id) => rt?.isOnline(id), declineCall: (u, c) => rt?.declineCall(u, c) }));
 rt = createRealtime(server);
 await new Promise((r) => server.listen(0, r));
 const base = `http://localhost:${server.address().port}`;
@@ -51,10 +51,31 @@ test('closed app gets a ringing push for calls and a push for messages', async (
   sa.close();
 
   assert.equal(sent.length, 3);
-  assert.equal(sent[0].android.notification.body, 'you there?');
-  assert.equal(sent[1].android.notification.channel_id, 'calls');
-  assert.equal(sent[1].android.notification.sound, 'ringtone.wav');
+  for (const m of sent) { assert.equal(m.android.priority, 'HIGH'); assert.equal(m.notification, undefined); assert.equal(m.android.notification, undefined); }
+  assert.equal(sent[0].data.kind, 'message');
+  assert.equal(sent[0].data.body, 'you there?');
+  assert.equal(sent[1].data.kind, 'call');
+  assert.equal(sent[1].data.media, 'video');
   assert.equal(sent[1].data.callId, callId);
-  assert.equal(sent[2].android.notification.tag, `call-${callId}`); // replaces the ringing one
-  assert.match(sent[2].android.notification.body, /Missed video call/);
+  assert.equal(sent[2].data.kind, 'missed'); // stops the ringing
+  assert.equal(sent[2].data.callId, callId);
+  assert.match(sent[2].data.body, /Missed video call/);
+});
+
+test('declining from the notification ends the call for the caller', async () => {
+  sent.length = 0;
+  const a = await login('push_c');
+  const b = await login('push_d');
+  await post('/api/push/register', { token: 'device-d' }, b.token);
+  const sa = connect(base, { auth: { token: a.token }, transports: ['websocket'] });
+  await new Promise((r) => sa.on('connect', r));
+  const ended = new Promise((r) => sa.on('call:ended', r));
+  const { callId } = await new Promise((r) => sa.emit('call:invite', { to: b.user.id, media: 'audio' }, r));
+  assert.equal((await post(`/api/calls/${callId}/decline`, {}, a.token)).ok, false); // only the callee can
+  assert.equal((await post(`/api/calls/${callId}/decline`, {}, b.token)).ok, true);
+  assert.equal((await ended).reason, 'declined');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sent.at(-1).data.kind, 'call_end');
+  assert.ok((await post('/api/push/unregister', { token: 'device-d' }, b.token)).ok);
+  sa.close();
 });

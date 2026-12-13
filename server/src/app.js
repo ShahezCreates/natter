@@ -12,7 +12,7 @@ import {
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
 } from './accounts.js';
 import { iceServersFor } from './turn.js';
-import { saveToken } from './push.js';
+import { saveToken, dropToken } from './push.js';
 import { relayDir, registerFile, getFile, dropFile } from './relay.js';
 
 export function signToken(user) {
@@ -59,7 +59,7 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
 });
 
-export function createApp({ isOnline = () => false, onFileCollected = () => {}, disconnectUser = () => {} } = {}) {
+export function createApp({ isOnline = () => false, onFileCollected = () => {}, disconnectUser = () => {}, declineCall = () => false } = {}) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.use(cors({ origin: config.corsOrigin }));
@@ -225,6 +225,16 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     await saveToken(req.userId, token, String(req.body?.platform || 'android'));
     res.json({ ok: true });
   }));
+  // Signing out stops this phone getting calls and messages for the account.
+  app.post('/api/push/unregister', auth, wrap(async (req, res) => {
+    await dropToken(req.userId, String(req.body?.token || ''));
+    res.json({ ok: true });
+  }));
+
+  // ---- Decline a call from the ringing notification ----
+  app.post('/api/calls/:id/decline', auth, (req, res) => {
+    res.json({ ok: !!declineCall(req.userId, String(req.params.id)) });
+  });
 
   // ---- Calls: STUN/TURN servers for WebRTC ----
   app.get('/api/ice', auth, (req, res) => res.json({ iceServers: iceServersFor(req.userId) }));
