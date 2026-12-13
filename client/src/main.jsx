@@ -7,6 +7,7 @@ import { applyTheme } from './theme.js';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
+import './theme-ide.css';
 
 applyTheme();
 

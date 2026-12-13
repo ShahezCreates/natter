@@ -30,7 +30,12 @@ export default function ChatView() {
 
   useEffect(() => { setReplyTo(null); setSelected(null); setEditing(null); setInfo(false); setSearch(null); }, [activeChat]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [list?.length, activeChat]);
+  // Scroll only the message list. scrollIntoView also scrolled the whole page
+  // sideways while the chat slid in on phones, leaving it cut off on the left.
+  useEffect(() => {
+    const box = bottom.current?.parentElement;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [list?.length, activeChat]);
 
   if (!chat) {
     return (
