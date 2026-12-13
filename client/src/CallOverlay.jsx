@@ -4,6 +4,8 @@ import Avatar from './Avatar.jsx';
 import { displayName, duration } from './util.js';
 import { Phone, Video, VideoOff, Mic, MicOff, Hangup, Flip, Swap, Pause } from './Icons.jsx';
 
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 function Media({ stream, muted, mirror, className, kind = 'video' }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -11,7 +13,9 @@ function Media({ stream, muted, mirror, className, kind = 'video' }) {
   }, [stream]);
   useEffect(() => { if (ref.current) ref.current.muted = !!muted; }, [muted]);
   const Tag = kind;
-  return <Tag ref={ref} autoPlay playsInline muted={muted} className={`${className || ''} ${mirror ? 'mirror' : ''}`} />;
+  // A blank poster stops Android's grey play-button placeholder before the first frame.
+  const poster = kind === 'video' ? BLANK : undefined;
+  return <Tag ref={ref} autoPlay playsInline muted={muted} poster={poster} className={`${className || ''} ${mirror ? 'mirror' : ''}`} />;
 }
 
 function useTick() {

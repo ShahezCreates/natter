@@ -5,6 +5,7 @@ import { isNative } from './native.js';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
+import './theme-ide.css';
 
 // Material-style ripple on every button and tappable element.
 document.addEventListener('pointerdown', (e) => {
