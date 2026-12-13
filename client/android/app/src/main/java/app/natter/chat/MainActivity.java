@@ -11,6 +11,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(PingdPlugin.class);
+        // Undo a downloaded update that failed to open last time.
+        AppUpdater.guardStart(this);
         super.onCreate(savedInstanceState);
         // Show over the lock screen and wake the display when a call notification opens the app.
         setShowWhenLocked(true);

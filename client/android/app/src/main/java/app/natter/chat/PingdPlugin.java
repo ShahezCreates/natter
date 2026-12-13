@@ -2,6 +2,8 @@ package app.natter.chat;
 
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -10,6 +12,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONObject;
 
 /** Lets the web app talk to the native notifications. */
 @CapacitorPlugin(name = "Pingd")
@@ -72,5 +75,86 @@ public class PingdPlugin extends Plugin {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { getContext().startActivity(i); } catch (Exception ignored) {}
         call.resolve();
+    }
+
+    // ---- In-app update (see AppUpdater) ----
+
+    /** Which build is newest, and whether its native part matches this APK. */
+    @PluginMethod
+    public void checkUpdate(PluginCall call) {
+        new Thread(() -> {
+            try {
+                JSONObject v = AppUpdater.latest();
+                JSObject out = new JSObject();
+                out.put("build", v.optInt("build", 0));
+                out.put("sameNative", AppUpdater.nativeHash(getContext()).equals(v.optString("nativeHash")));
+                out.put("apkBuild", apkBuild());
+                call.resolve(out);
+            } catch (Exception e) {
+                call.reject("Couldn't check for updates", e);
+            }
+        }).start();
+    }
+
+    /** Only the screens changed: download them and switch, no installer. */
+    @PluginMethod
+    public void applyWebUpdate(PluginCall call) {
+        int build = call.getInt("build", 0);
+        new Thread(() -> {
+            try {
+                AppUpdater.applyWeb(getContext(), getBridge(), build, this::progress);
+                call.resolve();
+                // If the new screens don't report in, go back to the ones in the APK.
+                String path = AppUpdater.pending(getContext());
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (path != null && path.equals(AppUpdater.pending(getContext()))) AppUpdater.revert(getContext(), getBridge());
+                }, 25000);
+            } catch (Exception e) {
+                call.reject("Update failed: " + e.getMessage(), e);
+            }
+        }).start();
+    }
+
+    /** The screens loaded fine (called by every start of the web app). */
+    @PluginMethod
+    public void updateStarted(PluginCall call) {
+        AppUpdater.markGood(getContext());
+        call.resolve();
+    }
+
+    /** The native part changed: download the APK and open Android's installer. */
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        int build = call.getInt("build", 0);
+        new Thread(() -> {
+            try {
+                AppUpdater.downloadApk(getContext(), build, this::progress);
+                JSObject out = new JSObject();
+                if (!AppUpdater.canInstall(getContext())) {
+                    out.put("needsPermission", true);
+                    AppUpdater.openInstallPermission(getActivity());
+                } else {
+                    AppUpdater.install(getActivity(), build);
+                }
+                call.resolve(out);
+            } catch (Exception e) {
+                call.reject("Update failed: " + e.getMessage(), e);
+            }
+        }).start();
+    }
+
+    private void progress(int percent) {
+        JSObject o = new JSObject();
+        o.put("percent", percent);
+        notifyListeners("updateProgress", o);
+    }
+
+    private int apkBuild() {
+        try {
+            return (int) androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+                    getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0));
+        } catch (Exception e) {
+            return 0;
+        }
     }
 }

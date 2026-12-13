@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import Landing from './Landing.jsx';
+import UpdateBanner from './UpdateBanner.jsx';
 import { isNative } from './native.js';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
@@ -25,4 +26,4 @@ document.addEventListener('pointerdown', (e) => {
 // The website shows the story page at "/", the app lives at "/app".
 // The Android app always opens the app.
 const showLanding = !isNative && location.pathname === '/';
-createRoot(document.getElementById('root')).render(showLanding ? <Landing /> : <App />);
+createRoot(document.getElementById('root')).render(showLanding ? <Landing /> : <><App />{isNative && <UpdateBanner />}</>);

@@ -461,3 +461,11 @@ button:active:not(:disabled), .tappable:active, .chat-list li:active { transform
   .step h2, .step p { background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(8px); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- in-app update (Android) ---- */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; max-width: 460px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; overflow: hidden;
+  background: var(--ink); color: var(--cream); border: 2px solid var(--edge); border-radius: 16px; box-shadow: var(--shadow); font-size: 14px; font-weight: 600; }
+.update-bar > span { flex: 1; min-width: 0; }
+.update-bar .cta.small { flex: none; box-shadow: 2px 2px 0 #000; }
+.update-later { flex: none; background: none; border: 0; color: #f4ecdcaa; font: inherit; font-size: 13px; padding: 6px; }
+.update-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--lime); transition: width .2s; }

@@ -25,6 +25,17 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # In-app update: a fingerprint of everything native (Android project, Capacitor
+      # config and native plugin versions). When it is the same as the installed app's,
+      # the app only downloads the new screens (pingd-web.zip); otherwise it downloads the APK.
+      - name: Fingerprint the native code
+        run: |
+          HASH=$( (git ls-files -s client/android client/capacitor.config.json; \
+            node -e "const l=require('./client/package-lock.json').packages;for(const k of Object.keys(l).sort())if(/node_modules\/@capacitor\/(?!cli)[^/]+$/.test(k))console.log(k,l[k].version)") \
+            | sha256sum | cut -c1-16)
+          echo "NATIVE_HASH=$HASH" >> "$GITHUB_ENV"
+          echo "Native fingerprint: $HASH"
+
       # GitHub's Ubuntu runners already include the Android SDK; Gradle
       # downloads any missing platform version itself.
       - name: Build web app and copy it into Android
@@ -35,10 +46,15 @@ jobs:
           # Push only works with the Firebase config below. Without it, registering
           # for push crashes the app natively, so the app must not try.
           VITE_PUSH: ${{ secrets.GOOGLE_SERVICES_JSON != '' && '1' || '' }}
+          # The app compares this with the newest release to offer "Update".
+          VITE_BUILD: ${{ github.run_number }}
         run: |
           npm ci
           npx vite build
           npx cap sync android
+          (cd dist && zip -qr ../../pingd-web.zip .)
+          echo "{\"build\": ${{ github.run_number }}, \"nativeHash\": \"$NATIVE_HASH\"}" > ../version.json
+          cat ../version.json
 
       # Optional: add the Firebase config as a repository secret named
       # GOOGLE_SERVICES_JSON so calls ring while the app is closed.
@@ -60,7 +76,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pingd-android
-          path: pingd.apk
+          path: |
+            pingd.apk
+            pingd-web.zip
+            version.json
 
       # Only builds of main replace the download; other branches are test builds.
       - name: Publish to the "android-latest" release
@@ -69,6 +88,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete android-latest --yes --cleanup-tag || true
-          gh release create android-latest pingd.apk \
+          gh release create android-latest pingd.apk pingd-web.zip version.json \
             --title "pingd for Android (build ${{ github.run_number }})" \
             --notes "Download pingd.apk on your phone and open it to install. Built from ${{ github.sha }}."
