@@ -2,9 +2,12 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import Landing from './Landing.jsx';
 import { isNative } from './native.js';
+import { applyTheme } from './theme.js';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
+
+applyTheme();
 
 // Material-style ripple on every button and tappable element.
 document.addEventListener('pointerdown', (e) => {

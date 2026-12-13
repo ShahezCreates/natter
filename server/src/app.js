@@ -49,6 +49,7 @@ async function adminOnly(req, res, next) {
 }
 
 const DAY = 24 * 3600 * 1000;
+const MAX_AVATAR_CHARS = 200_000; // a 320px JPEG is usually 15-40 KB
 const tooMany = (res, secs) => res.status(429).set('retry-after', String(secs))
   .json({ error: `Too many attempts. Try again in ${Math.ceil(secs / 60)} minute${secs > 60 ? 's' : ''}.` });
 
@@ -60,7 +61,7 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
 });
 
-export function createApp({ isOnline = () => false, onFileCollected = () => {}, disconnectUser = () => {}, declineCall = () => false } = {}) {
+export function createApp({ isOnline = () => false, onFileCollected = () => {}, disconnectUser = () => {}, declineCall = () => false, onProfileChange = () => {} } = {}) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.use(cors({ origin: config.corsOrigin }));
@@ -171,7 +172,14 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     res.json({ ok: true });
   }));
 
-  // ---- Profile (name and "about" only; photos stay on the phone) ----
+  // ---- Profile: name, "about" line and a small profile photo ----
+  // The photo is resized on the phone to a small square JPEG and kept with the
+  // account (as a data URL), so friends see it in their chat list.
+  const savedProfile = async (userId) => {
+    const row = await db.get('SELECT * FROM users WHERE id = ?', userId);
+    onProfileChange(rowToUser(row));
+    return publicMe(row);
+  };
   app.get('/api/me', auth, wrap(async (req, res) => {
     res.json(publicMe(await db.get('SELECT * FROM users WHERE id = ?', req.userId)));
   }));
@@ -180,7 +188,18 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     const about = typeof req.body?.about === 'string' ? req.body.about.trim().slice(0, 140) : undefined;
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', name, req.userId);
     if (about !== undefined) await db.run('UPDATE users SET about = ? WHERE id = ?', about, req.userId);
-    res.json(publicMe(await db.get('SELECT * FROM users WHERE id = ?', req.userId)));
+    res.json(await savedProfile(req.userId));
+  }));
+  app.put('/api/me/avatar', auth, wrap(async (req, res) => {
+    const url = String(req.body?.dataUrl || '');
+    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url)) return res.status(400).json({ error: 'That photo could not be used. Try another one.' });
+    if (url.length > MAX_AVATAR_CHARS) return res.status(413).json({ error: 'That photo is too big.' });
+    await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', url, req.userId);
+    res.json(await savedProfile(req.userId));
+  }));
+  app.delete('/api/me/avatar', auth, wrap(async (req, res) => {
+    await db.run('UPDATE users SET avatar_url = NULL WHERE id = ?', req.userId);
+    res.json(await savedProfile(req.userId));
   }));
 
   app.get('/api/users/lookup', auth, wrap(async (req, res) => {

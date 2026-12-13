@@ -30,3 +30,14 @@ export const Copy = (p) => <I {...p} d={<><rect x="9" y="9" width="13" height="1
 export const Close = (p) => <I {...p} d={<path d="M18 6 6 18M6 6l12 12" />} />;
 export const Camera = (p) => <I {...p} d={<><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>} />;
 export const Shield = (p) => <I {...p} d={<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></>} />;
+export const Star = ({ filled, ...p }) => <I {...p} fill={filled} d={<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" />} />;
+export const Forward = (p) => <I {...p} d={<path d="m15 17 5-5-5-5M4 18v-2a4 4 0 0 1 4-4h12" />} />;
+export const Search = (p) => <I {...p} d={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />;
+export const Pencil = (p) => <I {...p} d={<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />} />;
+export const Chats = (p) => <I {...p} d={<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z" />} />;
+export const User = (p) => <I {...p} d={<><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" /></>} />;
+export const CallIn = (p) => <I {...p} d={<path d="M17 7 7 17M16 17H7V8" />} />;
+export const CallOut = (p) => <I {...p} d={<path d="M7 17 17 7M8 7h9v9" />} />;
+export const Moon = (p) => <I {...p} d={<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />} />;
+export const Image = (p) => <I {...p} d={<><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-5-5L5 21" /></>} />;
+export const Info = (p) => <I {...p} d={<><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></>} />;

@@ -1,8 +1,11 @@
 import { initials, avatarColor } from './util.js';
-export default function Avatar({ user, size = 44, online }) {
+// A profile photo when the person has one, otherwise their initials on a colour.
+export default function Avatar({ user, size = 44, online, onClick }) {
+  const photo = user?.avatarUrl;
   return (
-    <div className="avatar" style={{ width: size, height: size, background: avatarColor(user), fontSize: size * 0.38 }}>
-      {initials(user)}
+    <div className={`avatar ${photo ? 'has-photo' : ''} ${onClick ? 'tappable' : ''}`} onClick={onClick}
+      style={{ width: size, height: size, background: avatarColor(user), fontSize: size * 0.38 }}>
+      {photo ? <img src={photo} alt="" draggable={false} /> : initials(user)}
       {online && <span className="online-dot" />}
     </div>
   );
