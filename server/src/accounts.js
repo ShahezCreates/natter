@@ -81,6 +81,7 @@ async function reserve(user, reason) {
 export async function deleteAccount(user, reason) {
   await db.run('DELETE FROM push_tokens WHERE user_id = ?', user.id);
   await db.run('DELETE FROM devices WHERE user_id = ?', user.id);
+  await db.run('DELETE FROM outbox WHERE user_id = ?', user.id);
   await db.run('DELETE FROM users WHERE id = ?', user.id);
   await reserve(user, reason);
 }

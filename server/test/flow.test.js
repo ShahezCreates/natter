@@ -90,7 +90,7 @@ test('too many wrong passwords are rate limited', async () => {
   assert.equal((await post('/api/auth/login', { username: 'target', password: 'target-password' })).status, 429, 'even the right password waits');
 });
 
-test('messages are relayed, never stored on the server', async () => {
+test('messages are relayed, and only kept until each device has them', async () => {
   const got = once(bob.socket, 'message:new');
   const res = await emit(alice.socket, 'message:send', { to: bob.user.id, id: 'm1', type: 'text', body: 'hi bob' });
   assert.ok(res.ok);
@@ -105,7 +105,7 @@ test('messages are relayed, never stored on the server', async () => {
   bob.socket.emit('message:read', { chatWith: alice.user.id, ids: ['m1'] });
   assert.ok((await read).readAt);
   const tables = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
-  assert.deepEqual(tables.sort(), ['app_settings', 'devices', 'push_tokens', 'reserved_usernames', 'users']);
+  assert.deepEqual(tables.sort(), ['app_settings', 'devices', 'outbox', 'push_tokens', 'reserved_usernames', 'users']);
 });
 
 test('profile photo: set, seen by friends, removed', async () => {
@@ -331,4 +331,48 @@ test('every device of an account gets messages, even ones that were closed', asy
   await opened(again);
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(synced, false);
+});
+
+test('messages for a closed tab are kept in the database until it confirms them', async () => {
+  const dev = (token, deviceId) => {
+    const s = connect(base, { auth: { token, deviceId }, transports: ['websocket'], forceNew: true });
+    sockets.push(s);
+    return s;
+  };
+  const opened = (s) => new Promise((r) => (s.connected ? r(s) : s.once('connect', () => r(s))));
+  const fay = await login('fay', 'Fay');
+  const gus = await login('gus', 'Gus');
+  for (const u of [fay, gus]) { await new Promise((r) => u.socket.emit('device:leave', r)); u.socket.close(); }
+  const gusPhone = await opened(dev(gus.token, 'gus-phone'));
+  const fayTab = await opened(dev(fay.token, 'fay-tab'));
+  fayTab.close(); // Ctrl+W
+  await new Promise((r) => setTimeout(r, 50));
+  await emit(gusPhone, 'message:send', { to: fay.user.id, id: 'o1', type: 'text', body: 'did you have lunch?' });
+  await new Promise((r) => setTimeout(r, 50));
+  const waiting = await db.all('SELECT device_id, event FROM outbox WHERE user_id = ?', fay.user.id);
+  assert.deepEqual(waiting, [{ device_id: 'fay-tab', event: 'message:new' }], 'saved in the database, so a restart keeps it');
+
+  // A tab that gets a message live but never confirms it (connection died
+  // before saving) gets it again on the next connect.
+  const tab2 = dev(fay.token, 'fay-tab');
+  const first = await new Promise((r) => tab2.once('sync', (items, ack) => { ack(); r(items); }));
+  assert.equal(first[0].payload.body, 'did you have lunch?');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await db.all('SELECT * FROM outbox WHERE user_id = ?', fay.user.id)).length, 0, 'gone once confirmed');
+
+  const live = new Promise((r) => tab2.once('message:new', (m) => r(m))); // no ack
+  await emit(gusPhone, 'message:send', { to: fay.user.id, id: 'o2', type: 'text', body: 'breakfast' });
+  assert.equal((await live).id, 'o2');
+  tab2.close();
+  const tab3 = dev(fay.token, 'fay-tab');
+  const again = await new Promise((r) => tab3.once('sync', (items, ack) => { ack(); r(items); }));
+  assert.deepEqual(again.map((i) => i.payload.id), ['o2']);
+
+  // Confirmed live messages are not sent again.
+  await opened(tab3);
+  const live2 = new Promise((r) => tab3.once('message:new', (m, ack) => { ack(true); r(m); }));
+  await emit(gusPhone, 'message:send', { to: fay.user.id, id: 'o3', type: 'text', body: 'ok' });
+  await live2;
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await db.all('SELECT * FROM outbox WHERE user_id = ?', fay.user.id)).length, 0);
 });
