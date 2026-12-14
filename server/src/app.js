@@ -209,6 +209,20 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     if (!user) return res.status(404).json({ error: `Nobody on pingd is called @${u.username}.` });
     res.json({ ...rowToUser(user), online: isOnline(user.id) });
   }));
+  // Find people by username or by the name they show (like a nickname):
+  // an exact username first, then usernames and names that contain the text.
+  app.get('/api/users/search', auth, wrap(async (req, res) => {
+    const q = String(req.query.q || '').trim().replace(/^@/, '').slice(0, 50);
+    if (q.length < 2) return res.json({ users: [] });
+    const exact = normalizeUsername(q);
+    const like = `%${q.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await db.all(
+      `SELECT * FROM users WHERE id != ? AND (username_key = ? OR username_key LIKE ? ESCAPE '\\' OR LOWER(name) LIKE ? ESCAPE '\\')
+       ORDER BY CASE WHEN username_key = ? THEN 0 WHEN LOWER(name) = ? THEN 1 ELSE 2 END, last_active DESC LIMIT 10`,
+      req.userId, exact?.key || '', like, like, exact?.key || '', q.toLowerCase(),
+    );
+    res.json({ users: rows.map((r) => ({ ...rowToUser(r), online: isOnline(r.id) })) });
+  }));
   app.get('/api/users/:id', auth, wrap(async (req, res) => {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.params.id);
     if (!user) return res.status(404).json({ error: 'Not found' });

@@ -102,8 +102,7 @@ export default function ChatView() {
         </div>
       )}
       <div className="messages">
-        {!list && <p className="center muted">Loading…</p>}
-        {list?.length === 0 && <p className="center muted">Say hi to {displayName(peer)} 👋</p>}
+        {!list?.length && <p className="center muted">Say hi to {displayName(peer)} 👋</p>}
         {q && shown.length === 0 && <p className="center muted">No messages with “{search.trim()}”</p>}
         {shown?.map((m, i) => {
           const newDay = i === 0 || new Date(shown[i - 1].createdAt).toDateString() !== new Date(m.createdAt).toDateString();

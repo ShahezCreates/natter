@@ -376,3 +376,15 @@ test('messages for a closed tab are kept in the database until it confirms them'
   await new Promise((r) => setTimeout(r, 100));
   assert.equal((await db.all('SELECT * FROM outbox WHERE user_id = ?', fay.user.id)).length, 0);
 });
+
+test('find people by username or by the name they show', async () => {
+  const hana = await login('nithaa_22', 'nithaa');
+  const ivan = await login('ivan', 'Ivan the Great');
+  const search = (q, token = ivan.token) => get(`/api/users/search?q=${encodeURIComponent(q)}`, token).then((r) => r.data.users.map((u) => u.username));
+  assert.deepEqual(await search('nithaa'), ['nithaa_22'], 'by name, even when the username differs');
+  assert.deepEqual(await search('@nithaa_22'), ['nithaa_22'], 'by username');
+  assert.deepEqual(await search('NITH'), ['nithaa_22'], 'part of it, any case');
+  assert.deepEqual(await search('great', hana.token), ['ivan']);
+  assert.deepEqual(await search('ivan'), [], 'never yourself');
+  assert.deepEqual(await search('%'), [], 'wildcards are taken literally');
+});
