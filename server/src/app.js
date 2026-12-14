@@ -289,10 +289,13 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.post('/api/push/test', auth, wrap(async (req, res) => {
     const delay = Math.min(Math.max(Number(req.body?.delaySeconds) || 0, 0), 15) * 1000;
     const status = { androidPush: pushEnabled, devices: await pushDevicesOf(req.userId) };
-    if (!delay) return res.json({ ...status, results: await pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' }) });
-    setTimeout(() => pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' })
-      .then((r) => console.log('[push] test for', req.userId, JSON.stringify(r))), delay);
-    res.json(status);
+    const test = (body, now) => pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body, ...(now && { test: '1' }) });
+    // One now, shown even with the app open, so the result (e.g. Firebase
+    // refusing) can be reported; one later, for when the app is in the background.
+    const results = await test('Test notification: it works! ✓', true);
+    if (delay) setTimeout(() => test('Test notification (app in background): it works! ✓').then((r) => console.log('[push] test for', req.userId, JSON.stringify(r))), delay);
+    console.log('[push] test for', req.userId, JSON.stringify(results));
+    res.json({ ...status, results });
   }));
 
   // Signing out stops this phone getting calls and messages for the account.
