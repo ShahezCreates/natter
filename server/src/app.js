@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { db, rowToUser } from './db.js';
+import { db, rowToUser, dbWarning } from './db.js';
 import {
   normalizeUsername, validPassword, USERNAME_RULES, PASSWORD_RULES, hashPassword, verifyPassword, burnTime,
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
@@ -67,7 +67,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, turn: turnSource(), androidPush: pushEnabled }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, db: db.kind, turn: turnSource(), androidPush: pushEnabled, ...(dbWarning && { warning: dbWarning }) }));
 
   // ---- Accounts: username + password ----
   // Wrong passwords: 8 tries per username from one address, 40 tries in all
@@ -136,7 +136,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     const users = (await db.all('SELECT * FROM users ORDER BY last_active DESC')).map((r) => adminView(r, now));
     const reserved = (await db.all('SELECT * FROM reserved_usernames ORDER BY reserved_at DESC'))
       .map((r) => ({ username: r.username, reason: r.reason, reservedAt: r.reserved_at }));
-    res.json({ users, reserved, inactiveDays: config.inactiveDays });
+    res.json({ users, reserved, inactiveDays: config.inactiveDays, dbWarning });
   }));
   // Create an account, including one for a username that was kept back after
   // its account was deleted ("reallocate").
