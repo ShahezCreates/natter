@@ -8,7 +8,7 @@ import Admin from './Admin.jsx';
 import { squarePhoto } from './photo.js';
 import { THEMES, getTheme, setTheme } from './theme.js';
 import { APP_NAME, APK_URL } from './brand.js';
-import { isNative, localPushStatus, getPushToken, getPushStatus } from './native.js';
+import { isNative, localPushStatus, getPushToken, getPushStatus, pushDebug } from './native.js';
 import { notifyPermission } from './notify.js';
 import { Camera, Pencil, Copy, Star, Shield, Logout, Download, Moon, Check, Close, Back } from './Icons.jsx';
 
@@ -205,10 +205,31 @@ function TestNotifications() {
       if (local.native && !s.androidPush) out.push('✗ The server is missing Firebase (FIREBASE_SERVICE_ACCOUNT on Render).');
       const n = local.native ? s.devices.android : s.devices.web;
       out.push(`${n ? '✓' : '✗'} The server knows ${n} ${local.native ? 'phone' : 'browser'}${n === 1 ? '' : 's'} for your account.`);
-      for (const r of [...(s.results?.android || []), ...(s.results?.web || [])]) {
-        if (!r.ok) out.push(`✗ ${local.native ? 'Firebase' : 'The browser'} refused the test notification: ${r.error}`);
+      const results = local.native ? (s.results?.android || []) : (s.results?.web || []);
+      const gone = results.filter((r) => r.gone).length;
+      const accepted = results.filter((r) => r.ok).length;
+      if (gone) out.push(`• Removed ${gone} old ${local.native ? 'phone' : 'browser'} registration${gone === 1 ? '' : 's'} that no longer work${gone === 1 ? 's' : ''} (from an earlier install).`);
+      for (const r of results) if (!r.ok && !r.gone) out.push(`✗ ${local.native ? 'Firebase' : 'The browser'} refused the test notification: ${r.error}`);
+      if (accepted) out.push(`✓ ${local.native ? 'Firebase' : 'The browser'} accepted the test notification.`);
+      if (local.native && accepted) {
+        // Did it reach this phone, and could the app show it?
+        const sentAt = Date.now() - 2000;
+        let dbg = null;
+        for (let i = 0; i < 10; i++) {
+          await new Promise((r) => setTimeout(r, 1000));
+          dbg = await pushDebug();
+          if (dbg?.lastPushAt > sentAt) break;
+        }
+        if (!dbg) out.push('✗ This app version cannot check delivery. Install the latest pingd.apk.');
+        else if (dbg.lastPushAt > sentAt) {
+          if (dbg.lastShowError) out.push(`✗ It reached this phone, but the app could not show it: ${dbg.lastShowError}`);
+          else out.push('✓ It reached this phone. You should see a pingd notification now.');
+        } else out.push('✗ It did not reach this phone within 10 seconds. Turn off battery saving for pingd (Settings → Apps → pingd → Battery → Unrestricted) and check your internet.');
+        if (dbg && !dbg.notificationsEnabled) out.push('✗ Android has notifications turned off for pingd.');
+        if (dbg && !dbg.messagesChannelOn) out.push('✗ The "Messages" notification category is turned off for pingd in Android settings.');
+        if (dbg && !dbg.callsChannelOn) out.push('✗ The "Incoming calls" notification category is turned off for pingd in Android settings.');
       }
-      if (n) out.push(`A test notification was sent now. Next ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}: a second one should arrive in about 8 seconds.`);
+      if (n && accepted) out.push(`A test notification was sent now. Next ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}: a second one should arrive in about 8 seconds.`);
     } catch (e) {
       out.push(`✗ Could not reach the server: ${e.message}`);
     }

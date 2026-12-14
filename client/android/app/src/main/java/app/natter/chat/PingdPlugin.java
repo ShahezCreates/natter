@@ -60,6 +60,23 @@ public class PingdPlugin extends Plugin {
         call.resolve();
     }
 
+    /** What the push receiver last saw, for "Test notifications". */
+    @PluginMethod
+    public void pushDebug(PluginCall call) {
+        android.content.SharedPreferences p = getContext().getSharedPreferences(PingdNotifications.PREFS, Context.MODE_PRIVATE);
+        JSObject out = new JSObject();
+        out.put("lastPushAt", p.getLong("lastPushAt", 0));
+        out.put("lastPushKind", p.getString("lastPushKind", null));
+        out.put("lastShowError", p.getString("lastShowError", null));
+        out.put("notificationsEnabled", androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        android.app.NotificationManager nm = getContext().getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel ch = nm.getNotificationChannel(PingdNotifications.CH_MESSAGES);
+        out.put("messagesChannelOn", ch == null || ch.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE);
+        android.app.NotificationChannel calls = nm.getNotificationChannel(PingdNotifications.CH_CALLS);
+        out.put("callsChannelOn", calls == null || calls.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE);
+        call.resolve(out);
+    }
+
     @PluginMethod
     public void fullScreenStatus(PluginCall call) {
         JSObject out = new JSObject();

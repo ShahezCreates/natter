@@ -17,6 +17,12 @@ public class PushService extends MessagingService {
     public void onMessageReceived(@NonNull RemoteMessage message) {
         Map<String, String> d = message.getData();
         String kind = d.get("kind");
+        // Remembered for the "Test notifications" button.
+        getSharedPreferences(PingdNotifications.PREFS, MODE_PRIVATE).edit()
+                .putLong("lastPushAt", System.currentTimeMillis())
+                .putString("lastPushKind", kind)
+                .remove("lastShowError")
+                .apply();
         try {
             if ("call".equals(kind)) {
                 // While the app is on screen it rings itself.
@@ -30,6 +36,9 @@ public class PushService extends MessagingService {
             }
         } catch (Exception e) {
             Log.w("pingd", "Could not show notification", e);
+            getSharedPreferences(PingdNotifications.PREFS, MODE_PRIVATE).edit()
+                    .putString("lastShowError", e.getClass().getSimpleName() + ": " + e.getMessage())
+                    .apply();
         }
         super.onMessageReceived(message);
     }

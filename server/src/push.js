@@ -115,7 +115,13 @@ async function sendAndroid(tokens, payload, ttlSeconds) {
       });
       if (res.ok) return { ok: true };
       const err = await res.json().catch(() => ({}));
-      if ((res.status === 404 || res.status === 400) && /UNREGISTERED|INVALID_ARGUMENT/.test(JSON.stringify(err))) await db.run('DELETE FROM push_tokens WHERE token = ?', token);
+      // The phone's token is dead (app reinstalled, data cleared): forget it.
+      // A 400 for a bad payload must not delete good tokens, so only a token error counts.
+      const text = JSON.stringify(err);
+      if (res.status === 404 || /UNREGISTERED|NotRegistered|registration token is not a valid/i.test(text)) {
+        await db.run('DELETE FROM push_tokens WHERE token = ?', token);
+        return { ok: false, gone: true, error: `${res.status} ${err?.error?.message || ''}`.trim() };
+      }
       console.warn('[push] FCM refused:', res.status, err?.error?.message || '');
       return { ok: false, error: `${res.status} ${err?.error?.message || ''}`.trim() };
     }));
