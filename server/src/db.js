@@ -62,7 +62,6 @@ CREATE TABLE IF NOT EXISTS reserved_usernames (
 // they point at users and would otherwise block dropping it.
 const LEGACY_TABLES = ['push_tokens', 'messages', 'otps', 'users'];
 const LEGACY_DROP = LEGACY_TABLES.map((t) => `DROP TABLE IF EXISTS ${t};`).join(' ');
-const LEGACY_DROP_PG = LEGACY_TABLES.map((t) => `DROP TABLE IF EXISTS ${t} CASCADE;`).join(' ');
 async function isLegacy(probe) {
   try { await probe('SELECT phone FROM users LIMIT 1'); return true; } catch { return false; }
 }
@@ -96,9 +95,26 @@ async function postgresBackend(url) {
   // Keep Natter's tables in their own schema, so it can share a database
   // (e.g. an existing Supabase project) without touching other tables.
   const schema = (process.env.DB_SCHEMA || 'natter').replace(/[^a-z0-9_]/gi, '');
+  // Supabase's "Transaction pooler" (port 6543) hands each statement to any
+  // database connection, so a SET search_path made once doesn't stick and
+  // queries could land in another schema. There, pin every query in a short
+  // transaction with SET LOCAL. The "Session pooler" (port 5432) keeps it.
+  const perQuery = /:6543(\/|$|\?)/.test(url) || process.env.DB_POOL_MODE === 'transaction';
   async function query(sql, params) {
     const client = await pool.connect();
     try {
+      if (perQuery) {
+        await client.query('BEGIN');
+        try {
+          await client.query(`SET LOCAL search_path TO "${schema}"`);
+          const r = await client.query(sql, params);
+          await client.query('COMMIT');
+          return r;
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        }
+      }
       if (!client.natterReady) {
         await client.query(`SET search_path TO "${schema}"`);
         client.natterReady = true;
@@ -109,7 +125,14 @@ async function postgresBackend(url) {
     }
   }
   await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`);
-  if (await isLegacy((q) => query(q))) { await query(LEGACY_DROP_PG); warnReset(); }
+  // Only ever looks at (and resets) pingd's own schema, never another app's tables.
+  const legacy = await pool.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'users' AND column_name = 'phone'", [schema],
+  );
+  if (legacy.rowCount) {
+    await pool.query(LEGACY_TABLES.map((t) => `DROP TABLE IF EXISTS "${schema}".${t} CASCADE;`).join(' '));
+    warnReset();
+  }
   await query(SCHEMA);
   const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
   return {
