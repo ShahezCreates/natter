@@ -5,16 +5,18 @@ import { db, getUser } from './db.js';
 import { verifyToken } from './app.js';
 import { pushTo } from './push.js';
 import { previewOf } from './preview.js';
+import { enqueue as saveForLater, pendingFor, removeDelivered, clearDevice, clearUser } from './outbox.js';
 import { cleanDeviceId, touchDevice, devicesOf, forgetDevice, forgetUser } from './devices.js';
 
-// Chats are never stored on the server. Messages, receipts and deletions are
-// passed straight to every phone and browser of the people in the chat (the
-// sender's other devices too), and each one saves them. A device that is
-// closed gets them from this server's memory when it reconnects; they are
-// lost if the server restarts before then.
+// Chats are not kept on the server. Messages, receipts and deletions are
+// passed to every phone and browser of the people in the chat (the sender's
+// other devices too), and each one saves them. Until a device confirms it has
+// saved one, it waits in the database (outbox.js), so a closed tab, a phone
+// that lost signal or a server restart never loses it; it is deleted the
+// moment that device confirms.
 const MESSAGE_TYPES = new Set(['text', 'sticker', 'image', 'video', 'audio', 'voice', 'file']);
 const RECONNECT_GRACE_MS = 20000;
-const MAX_QUEUE = 5000;
+const ACK_TIMEOUT_MS = 20000;
 // Run an async socket handler and log (rather than crash on) errors.
 const safe = (fn) => (...args) => Promise.resolve().then(() => fn(...args)).catch((e) => console.error('[socket]', e));
 
@@ -22,34 +24,28 @@ export function createRealtime(httpServer) {
   const io = new Server(httpServer, { cors: { origin: config.corsOrigin }, maxHttpBufferSize: 2e6 });
   const online = new Map(); // userId -> Set(socketId)
   const calls = new Map(); // callId -> call
-  // `${userId}|${deviceId}` -> [{ event, payload }] waiting for a closed device.
-  // `${userId}|*` holds what arrives before the account has any device yet.
-  const queues = new Map();
 
   const isOnline = (userId) => (online.get(userId)?.size || 0) > 0;
   const room = (userId) => `user:${userId}`;
   const deviceRoom = (userId, deviceId) => `dev:${userId}:${deviceId}`;
   const deviceOnline = (userId, deviceId) => (io.sockets.adapter.rooms.get(deviceRoom(userId, deviceId))?.size || 0) > 0;
 
-  function enqueue(key, event, payload) {
-    const q = queues.get(key) || [];
-    q.push({ event, payload });
-    if (q.length > MAX_QUEUE) q.splice(0, q.length - MAX_QUEUE);
-    queues.set(key, q);
-  }
-
-  // Send to every device of the user: now if it is connected, otherwise held
-  // in memory until it reconnects. `exceptDevice` skips the device that sent it.
+  // Send to every device of the user. Each copy is saved in the outbox first
+  // and removed only when that device confirms it, so if the device is closed
+  // (or its connection is dead and nobody knows yet) it gets it on reconnect.
+  // '*' stands for "any device" of an account with none known yet.
+  // `exceptDevice` skips the device that sent it.
   function deliver(userId, event, payload, { exceptDevice } = {}) {
-    const devices = devicesOf(userId).filter((d) => d !== exceptDevice);
-    if (!devices.length) {
-      if (!exceptDevice) enqueue(`${userId}|*`, event, payload);
-      return false;
-    }
+    let devices = devicesOf(userId).filter((d) => d !== exceptDevice);
+    if (!devices.length && !exceptDevice) devices = ['*'];
     let sent = false;
     for (const d of devices) {
-      if (deviceOnline(userId, d)) { io.to(deviceRoom(userId, d)).emit(event, payload); sent = true; }
-      else enqueue(`${userId}|${d}`, event, payload);
+      const { seq, saved } = saveForLater(userId, d, event, payload);
+      if (d === '*' || !deviceOnline(userId, d)) continue;
+      sent = true;
+      io.to(deviceRoom(userId, d)).timeout(ACK_TIMEOUT_MS).emit(event, payload, (_err, acks) => {
+        if (acks?.length) saved.then(() => removeDelivered(userId, [[d, seq]])).catch(() => {});
+      });
     }
     return sent;
   }
@@ -129,17 +125,14 @@ export function createRealtime(httpServer) {
     online.get(me).add(socket.id);
     if (firstSocket) socket.broadcast.emit('presence', { userId: me, online: true });
 
-    // Hand over everything that arrived while this phone was offline. It is
-    // removed from memory once the phone confirms it has saved it.
-    const myKey = `${me}|${myDevice}`;
-    const pending = [...(queues.get(`${me}|*`) || []), ...(queues.get(myKey) || [])];
-    queues.delete(`${me}|*`);
-    queues.delete(myKey);
-    if (pending.length) {
-      socket.timeout(30000).emit('sync', pending, (err) => {
-        if (err) queues.set(myKey, [...pending, ...(queues.get(myKey) || [])]);
+    // Hand over everything that arrived while this device was closed. Each item
+    // is deleted from the outbox once the device confirms it has saved it.
+    pendingFor(me, myDevice).then((rows) => {
+      if (!rows.length || !socket.connected) return;
+      socket.timeout(60000).emit('sync', rows.map(({ event, payload }) => ({ event, payload })), (err) => {
+        if (!err) removeDelivered(me, rows.map((r) => r.key)).catch((e) => console.error('[outbox]', e.message));
       });
-    }
+    }).catch((e) => console.error('[outbox]', e.message));
     // Ring for calls that started while this user was offline.
     for (const c of callsOf(me)) if (c.state === 'ringing' && c.calleeId === me) ringCallee(c);
 
@@ -213,7 +206,7 @@ export function createRealtime(httpServer) {
     // Logging out on this device: stop holding messages for it.
     socket.on('device:leave', (ack = () => {}) => {
       forgetDevice(me, myDevice);
-      queues.delete(myKey);
+      clearDevice(me, myDevice);
       if (typeof ack === 'function') ack();
     });
 
@@ -326,7 +319,7 @@ export function createRealtime(httpServer) {
   function disconnectUser(userId, { deleted = false } = {}) {
     if (deleted) {
       for (const call of callsOf(userId)) endCall(call, 'hangup', userId);
-      for (const key of [...queues.keys()]) if (key.startsWith(`${userId}|`)) queues.delete(key);
+      clearUser(userId);
       forgetUser(userId);
     }
     io.to(room(userId)).emit('session:ended', { reason: deleted ? 'deleted' : 'signed-out' });

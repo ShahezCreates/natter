@@ -181,12 +181,16 @@ export async function connect(me) {
     ackSaved(received);
     if (received.length) afterIncoming(received[received.length - 1], received.length);
   });
-  socket.on('message:new', async (m) => {
+  // Each one is confirmed to the server once it is saved here; until then the
+  // server keeps it and re-sends it the next time this device connects.
+  const confirm = (ack) => typeof ack === 'function' && ack(true);
+  socket.on('message:new', async (m, ack) => {
     const { saved, mine } = await receive(m);
+    confirm(ack);
     if (!mine) { ackSaved([saved]); afterIncoming(saved, 1); }
   });
-  socket.on('message:status', (p) => applyEvent('message:status', p));
-  socket.on('message:update', (p) => applyEvent('message:update', p));
+  socket.on('message:status', async (p, ack) => { await applyEvent('message:status', p).catch(() => {}); confirm(ack); });
+  socket.on('message:update', async (p, ack) => { await applyEvent('message:update', p).catch(() => {}); confirm(ack); });
   socket.on('presence', ({ userId, online, lastSeen }) => set((s) => ({
     online: { ...s.online, [userId]: online },
     chats: s.chats[userId] && lastSeen ? { ...s.chats, [userId]: { ...s.chats[userId], user: { ...s.chats[userId].user, lastSeen } } } : s.chats,

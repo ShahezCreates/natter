@@ -9,9 +9,11 @@ Live app: **https://natter-ak2w.onrender.com** (story page at `/`, the app at `/
 | Calls on mobile data and difficult networks (TURN relay) | Metered Open Relay (free, 20 GB/month, own key) or Cloudflare TURN | Nothing |
 
 **Where chats live:** on each phone or browser only (IndexedDB). The server passes messages and
-files straight to the other person. If they're offline, messages wait in the server's memory and
-files wait in a temporary folder until their phone collects them, then they're deleted (files
-not collected within 72 hours are deleted too). A server restart before collection loses them.
+files straight to every phone and browser of the people in the chat. Until a device confirms it
+has saved a message, the message waits in the database's `outbox` table (so closing a tab or a
+server restart doesn't lose it), and it's deleted the moment that device confirms. Messages nobody
+collects are deleted after 30 days. Files wait in a temporary folder until every device has
+downloaded them (or 72 hours). A server restart before then loses files, but not messages.
 Logging out or clearing the app's data removes your chats, because there's no copy anywhere else.
 
 **Login:** a username and password. Accounts unused for 20 days are deleted, and only the admin

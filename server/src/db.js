@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS devices (
   last_seen BIGINT NOT NULL,
   PRIMARY KEY (user_id, device_id)
 );
+CREATE TABLE IF NOT EXISTS outbox (
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  seq BIGINT NOT NULL,
+  event TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, device_id, seq)
+);
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
