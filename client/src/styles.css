@@ -629,3 +629,7 @@ button.setting:hover, a.setting:hover { border-color: var(--edge); box-shadow: v
 .found-list button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel-2); color: var(--text); text-align: left; cursor: pointer; }
 .found-list button:hover { border-color: var(--lime); }
 .found-list span { display: grid; } .found-list small { color: var(--muted); }
+.update-row { position: relative; overflow: hidden; }
+.update-row .field-text { flex: 1; min-width: 0; }
+.update-check { flex: none; border: 2px solid var(--edge); border-radius: 12px; padding: 7px 12px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 700; }
+.update-check:disabled { opacity: .6; }

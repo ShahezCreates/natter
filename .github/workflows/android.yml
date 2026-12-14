@@ -8,6 +8,12 @@ on:
 permissions:
   contents: write
 
+# One build of main at a time, in order, so an older build can never replace a
+# newer one on the release (the in-app update reads its version.json).
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -87,7 +93,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Never replace a newer build with an older one.
+          LIVE=$(gh release download android-latest -p version.json -O - 2>/dev/null | jq -r '.build // 0' || echo 0)
+          if [ "${LIVE:-0}" -gt "${{ github.run_number }}" ]; then echo "Build $LIVE is already live"; exit 0; fi
           gh release delete android-latest --yes --cleanup-tag || true
-          gh release create android-latest pingd.apk pingd-web.zip version.json \
+          gh release create android-latest pingd.apk pingd-web.zip \
             --title "pingd for Android (build ${{ github.run_number }})" \
             --notes "Download pingd.apk on your phone and open it to install. Built from ${{ github.sha }}."
+          # Last, so the app only sees the new version once its files are there.
+          gh release upload android-latest version.json
