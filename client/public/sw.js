@@ -12,6 +12,7 @@ async function closeTag(tag) {
 }
 
 async function onPush(d) {
+  d.from = d.peer || d.from; // the server sends the sender as "peer"
   const wins = await windows();
   const focused = wins.some((w) => w.focused && w.visibilityState === 'visible');
   const name = d.title || 'pingd';

@@ -90,7 +90,10 @@ export async function dropToken(userId, token) {
 export async function pushTo(userId, { ttlSeconds = 3600, ...data }) {
   const rows = await db.all('SELECT token, platform FROM push_tokens WHERE user_id = ?', userId);
   if (!rows.length) return;
-  const payload = Object.fromEntries(Object.entries({ ...data, sentAt: Date.now() })
+  // "from" (and message_type, google.*, gcm.*) are reserved by Firebase, which
+  // refuses the whole message with "Invalid data payload key". The sender goes as "peer".
+  const { from, ...rest } = data;
+  const payload = Object.fromEntries(Object.entries({ ...rest, peer: from, sentAt: Date.now() })
     .filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v).slice(0, 1000)]));
   const web = rows.filter((r) => r.platform === 'web').map((r) => r.token);
   const android = account ? rows.filter((r) => r.platform !== 'web').map((r) => r.token) : [];

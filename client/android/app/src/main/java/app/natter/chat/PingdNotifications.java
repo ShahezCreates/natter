@@ -134,7 +134,7 @@ public final class PingdNotifications {
         ensureChannels(ctx);
 
         String name = nameOf(d);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         boolean video = "video".equals(d.get("media"));
 
         PendingIntent ring = activityPi(ctx, openApp(ctx, "ring", call, peer));
@@ -199,7 +199,7 @@ public final class PingdNotifications {
         cancelCall(ctx, d.get("callId"));
         if (appVisible) return;
         ensureChannels(ctx);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         String name = nameOf(d);
         int count;
         synchronized (missedCounts) {
@@ -225,7 +225,7 @@ public final class PingdNotifications {
     static void showMessage(Context ctx, Map<String, String> d) {
         if (appVisible && !"1".equals(d.get("test"))) return;
         ensureChannels(ctx);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         if (peer == null) return;
         String name = nameOf(d);
         String text = d.get("body") == null ? "New message" : d.get("body");
