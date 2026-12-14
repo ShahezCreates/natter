@@ -205,7 +205,10 @@ function TestNotifications() {
       if (local.native && !s.androidPush) out.push('✗ The server is missing Firebase (FIREBASE_SERVICE_ACCOUNT on Render).');
       const n = local.native ? s.devices.android : s.devices.web;
       out.push(`${n ? '✓' : '✗'} The server knows ${n} ${local.native ? 'phone' : 'browser'}${n === 1 ? '' : 's'} for your account.`);
-      if (n) out.push(`Now ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}. A test notification should arrive in about 8 seconds.`);
+      for (const r of [...(s.results?.android || []), ...(s.results?.web || [])]) {
+        if (!r.ok) out.push(`✗ ${local.native ? 'Firebase' : 'The browser'} refused the test notification: ${r.error}`);
+      }
+      if (n) out.push(`A test notification was sent now. Next ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}: a second one should arrive in about 8 seconds.`);
     } catch (e) {
       out.push(`✗ Could not reach the server: ${e.message}`);
     }
