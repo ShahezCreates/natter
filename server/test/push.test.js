@@ -21,7 +21,12 @@ const sent = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, opts) => {
   if (String(url).startsWith('https://oauth2.googleapis.com')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }));
-  if (String(url).startsWith('https://fcm.googleapis.com')) { sent.push(JSON.parse(opts.body).message); return new Response('{}'); }
+  if (String(url).startsWith('https://fcm.googleapis.com')) {
+    const message = JSON.parse(opts.body).message;
+    if (message.token.startsWith('dead-')) return new Response(JSON.stringify({ error: { code: 404, message: 'NotRegistered', status: 'NOT_FOUND' } }), { status: 404 });
+    sent.push(message);
+    return new Response('{}');
+  }
   return realFetch(url, opts);
 };
 
@@ -112,4 +117,17 @@ test('website gets a pop-up for each message through Web Push', async () => {
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(webSent.length, 2);
   sa.close();
+});
+
+test('a dead phone token (old install) is removed, and the live one still gets it', async () => {
+  const u = await login('push_dead');
+  await post('/api/push/register', { token: 'dead-old-install' }, u.token);
+  await post('/api/push/register', { token: 'live-install' }, u.token);
+  const first = await post('/api/push/test', {}, u.token);
+  assert.equal(first.devices.android, 2);
+  assert.deepEqual(first.results.android.map((r) => r.ok).sort(), [false, true]);
+  assert.ok(first.results.android.find((r) => !r.ok).gone);
+  const second = await post('/api/push/test', {}, u.token);
+  assert.equal(second.devices.android, 1);
+  assert.deepEqual(second.results.android.map((r) => r.ok), [true]);
 });

@@ -111,3 +111,6 @@ export async function localPushStatus() {
   return { native: true, builtWithFirebase: PUSH_ENABLED, permission, registered: !!getPushToken(), fullScreen, status: getPushStatus() };
 }
 export const openNotificationSettings = () => quiet(Pingd?.openFullScreenSettings());
+
+// What the phone's push receiver last saw (Android).
+export const pushDebug = () => (Pingd ? Pingd.pushDebug().catch(() => null) : Promise.resolve(null));
