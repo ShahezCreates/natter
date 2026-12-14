@@ -203,7 +203,8 @@ export function createRealtime(httpServer) {
       ack({ ok: true, editedAt: update.editedAt });
     });
 
-    // Logging out on this device: stop holding messages for it.
+    // Stop holding messages for this device. The app no longer sends this when
+    // logging out (its chats stay on the device, so it should still get new ones).
     socket.on('device:leave', (ack = () => {}) => {
       forgetDevice(me, myDevice);
       clearDevice(me, myDevice);

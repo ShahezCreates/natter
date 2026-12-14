@@ -6,7 +6,7 @@ import { api, getToken, getDeviceId, uploadFile } from './api.js';
 import { notify, stopWebPush } from './notify.js';
 import { calls } from './calls.js';
 import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken, setPushStatus } from './native.js';
-import { openDb, persistStorage } from './idb.js';
+import { openDb, persistStorage, copyChats } from './idb.js';
 
 const listeners = new Set();
 let state = {
@@ -159,9 +159,34 @@ function ackSaved(list) {
   if (items.length) socket.emit('message:ack', { items });
 }
 
+// Which account each chat database on this device belongs to, by server and
+// username. Logging out never deletes a database, so logging back in opens the
+// same one. If the account comes back under a new id (deleted and made again,
+// or the server moved to a new database), its chats are copied across.
+const ACCOUNTS_KEY = 'natter.localAccounts';
+const readAccounts = () => { try { return JSON.parse(localStorage.getItem(ACCOUNTS_KEY)) || {}; } catch { return {}; } };
+const accountKey = (u) => (u?.id && u.username ? `${getServer()}|${u.username.toLowerCase()}` : null);
+function rememberAccount(u, { replace = true } = {}) {
+  const key = accountKey(u);
+  const all = readAccounts();
+  if (!key || all[key]?.id === u.id || (all[key] && !replace)) return;
+  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify({ ...all, [key]: { id: u.id } }));
+}
+// Devices that had chats before this list existed: the account last used here.
+try { rememberAccount(JSON.parse(localStorage.getItem('natter.me')), { replace: false }); } catch { /* none */ }
+
+async function adoptOldChats(me) {
+  const prev = readAccounts()[accountKey(me)];
+  if (prev?.id && prev.id !== me.id && !(await db.count('messages'))) {
+    await copyChats(`natter-${prev.id}`, db, prev.id, me.id).catch((e) => console.warn('Could not bring old chats across', e));
+  }
+  rememberAccount(me);
+}
+
 export async function connect(me) {
   db = await openDb(`natter-${me.id}`);
   persistStorage();
+  await adoptOldChats(me);
   const [msgs, contacts] = await Promise.all([db.all('messages'), db.all('contacts')]);
   const messages = {};
   for (const m of msgs.sort((a, b) => a.createdAt - b.createdAt)) (messages[m.peer] ||= []).push(m);
@@ -265,8 +290,8 @@ export async function logout() {
   const pushToken = getPushToken();
   if (pushToken) await Promise.race([api('/api/push/unregister', { method: 'POST', body: { token: pushToken } }).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   await setNativeSession(null);
-  // Stop holding messages for this device: another account may log in here next.
-  if (socket?.connected) await new Promise((r) => { socket.timeout(2000).emit('device:leave', () => r()); setTimeout(r, 2100); });
+  // The server keeps holding this account's new messages for this device, and
+  // the chats saved here stay, so logging back in shows everything.
   await stopWebPush();
   localStorage.removeItem('natter.pushToken');
   const server = localStorage.getItem('natter.server');
