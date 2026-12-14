@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import { api, getToken, getDeviceId, uploadFile } from './api.js';
 import { notify, stopWebPush } from './notify.js';
 import { calls } from './calls.js';
-import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken } from './native.js';
+import { getServer, setupPush, setNativeSession, onNotificationAction, getPushToken, setPushStatus } from './native.js';
 import { openDb, persistStorage } from './idb.js';
 
 const listeners = new Set();
@@ -231,7 +231,8 @@ export async function connect(me) {
     set((s) => ({ typing: { ...s.typing, [from]: Date.now() } }));
     setTimeout(() => set((s) => ({ typing: { ...s.typing } })), 3100);
   });
-  setupPush((token) => api('/api/push/register', { method: 'POST', body: { token, platform: 'android' } }).catch(() => {}));
+  setupPush(registerPushToken);
+  socket.on('connect', () => setupPush(registerPushToken)); // after reconnects too
   setNativeSession(getToken());
   // Taps on notifications: open the chat, or answer the call.
   onNotificationAction(({ action, peer, callId }) => {
@@ -242,6 +243,13 @@ export async function connect(me) {
     if (document.visibilityState === 'visible' && state.activeChat) markRead(state.activeChat);
   });
   return socket;
+}
+
+// Tells the server which phone to ring. Exported for "Test notifications".
+export function registerPushToken(token) {
+  return api('/api/push/register', { method: 'POST', body: { token, platform: 'android' } })
+    .then(() => { setPushStatus({ step: 'registered' }); return true; })
+    .catch((e) => { setPushStatus({ step: 'server-error', detail: e.message }); return false; });
 }
 
 function afterIncoming(m, count) {
