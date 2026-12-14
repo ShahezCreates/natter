@@ -12,11 +12,12 @@ async function closeTag(tag) {
 }
 
 async function onPush(d) {
+  d.from = d.peer || d.from; // the server sends the sender as "peer"
   const wins = await windows();
   const focused = wins.some((w) => w.focused && w.visibilityState === 'visible');
   const name = d.title || 'pingd';
   if (d.kind === 'message') {
-    if (focused) return; // the open chat shows it
+    if (focused && d.test !== '1') return; // the open chat shows it
     // One pop-up per chat that grows with each message, and alerts every time.
     const tag = `msg-${d.from}`;
     const [prev] = await self.registration.getNotifications({ tag });

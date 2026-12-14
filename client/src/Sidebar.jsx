@@ -27,14 +27,18 @@ export default function Sidebar() {
     .filter((c) => !filter || displayName(c.user).toLowerCase().includes(filter.toLowerCase()) || c.user.username?.toLowerCase().includes(filter.toLowerCase().replace(/^@/, '')))
     .sort((a, b) => (b.lastMessage?.createdAt || Infinity) - (a.lastMessage?.createdAt || Infinity));
 
+  // Find by username or by the name people show. One match opens the chat;
+  // several are listed to pick from.
+  const [found, setFound] = useState(null);
+  const pick = (user) => { setAdding(false); setUsername(''); setFound(null); openChat(user); };
   async function startChat(e) {
     e.preventDefault();
-    setError('');
+    setError(''); setFound(null);
+    const q = username.trim().replace(/^@/, '');
     try {
-      const user = await api(`/api/users/lookup?username=${encodeURIComponent(username.trim().replace(/^@/, ''))}`);
-      if (user.id === me.id) throw new Error("That's you!");
-      setAdding(false); setUsername('');
-      openChat(user);
+      const { users } = await api(`/api/users/search?q=${encodeURIComponent(q)}`);
+      if (!users.length) throw new Error(`Nobody on pingd has the username or name “${q}”.`);
+      if (users.length === 1) pick(users[0]); else setFound(users);
     } catch (err) { setError(err.message); }
   }
 
@@ -66,11 +70,21 @@ export default function Sidebar() {
         <form className="new-chat pop" onSubmit={startChat}>
           <label className="phone-field small">
             <span className="prefix">@</span>
-            <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="friend's username" maxLength={21}
-              value={username} onChange={(e) => setUsername(e.target.value.replace(/[^A-Za-z0-9_.@]/g, ''))} />
+            <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username or name" maxLength={50}
+              value={username} onChange={(e) => { setUsername(e.target.value); setFound(null); }} />
           </label>
-          <button className="cta small" disabled={username.replace(/^@/, '').length < 3}>Chat</button>
+          <button className="cta small" disabled={username.trim().replace(/^@/, '').length < 2}>Find</button>
           {error && <p className="error">{error}</p>}
+          {found && (
+            <ul className="found-list">
+              {found.map((u) => (
+                <li key={u.id}><button type="button" onClick={() => pick(u)}>
+                  <Avatar user={u} size={34} online={u.online} />
+                  <span><b>{displayName(u)}</b><small>@{u.username}</small></span>
+                </button></li>
+              ))}
+            </ul>
+          )}
         </form>
       )}
       <input className="search" placeholder="Search chats" value={filter} onChange={(e) => setFilter(e.target.value)} />

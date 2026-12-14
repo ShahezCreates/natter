@@ -423,6 +423,9 @@ button.setting:hover, a.setting:hover { border-color: var(--edge); box-shadow: v
 .msg-actions button { display: inline-flex; align-items: center; gap: 5px; border: 2px solid var(--edge); background: var(--panel); border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow-sm); }
 .msg-actions button:hover { background: var(--lime); color: var(--ink); }
 .msg-actions button:active { transform: translate(2px, 2px); box-shadow: none; }
+.msg-actions .primary { background: var(--lime); color: var(--ink); border-color: var(--ink); }
+/* Long-press opens the message menu on phones instead of selecting text (Copy is in the menu). */
+@media (pointer: coarse) { .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 .msg-actions .danger { color: var(--red); } .msg-actions .danger:hover { background: var(--red); color: #fff; }
 .quote { display: flex; flex-direction: column; border-left: 4px solid var(--lilac); background: #00000010; border-radius: 8px; padding: 5px 9px; margin-bottom: 5px; font-size: 13px; position: relative; }
 .msg.mine .quote { background: #17151f14; border-left-color: var(--ink); }
@@ -617,3 +620,9 @@ button.setting:hover, a.setting:hover { border-color: var(--edge); box-shadow: v
 .update-bar .cta.small { flex: none; box-shadow: 2px 2px 0 #000; }
 .update-later { flex: none; background: none; border: 0; color: #f4ecdcaa; font: inherit; font-size: 13px; padding: 6px; }
 .update-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--lime); transition: width .2s; }
+
+/* People found when starting a new chat */
+.found-list { width: 100%; list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.found-list button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel-2); color: var(--text); text-align: left; cursor: pointer; }
+.found-list button:hover { border-color: var(--lime); }
+.found-list span { display: grid; } .found-list small { color: var(--muted); }

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { db, rowToUser } from './db.js';
+import { db, rowToUser, dbWarning } from './db.js';
 import {
   normalizeUsername, validPassword, USERNAME_RULES, PASSWORD_RULES, hashPassword, verifyPassword, burnTime,
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
@@ -70,7 +70,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.get('/api/health', async (req, res) => {
     // ?check also fetches relay credentials, to show whether the relay keys work.
     const turn = 'check' in req.query ? await checkTurn().catch((e) => ({ error: e.message })) : turnSource();
-    res.json({ ok: true, turn, androidPush: pushEnabled });
+    res.json({ ok: true, db: db.kind, turn, androidPush: pushEnabled, ...(dbWarning && { warning: dbWarning }) });
   });
 
   // ---- Accounts: username + password ----
@@ -140,7 +140,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     const users = (await db.all('SELECT * FROM users ORDER BY last_active DESC')).map((r) => adminView(r, now));
     const reserved = (await db.all('SELECT * FROM reserved_usernames ORDER BY reserved_at DESC'))
       .map((r) => ({ username: r.username, reason: r.reason, reservedAt: r.reserved_at }));
-    res.json({ users, reserved, inactiveDays: config.inactiveDays });
+    res.json({ users, reserved, inactiveDays: config.inactiveDays, dbWarning });
   }));
   // Create an account, including one for a username that was kept back after
   // its account was deleted ("reallocate").
@@ -213,6 +213,20 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     if (!user) return res.status(404).json({ error: `Nobody on pingd is called @${u.username}.` });
     res.json({ ...rowToUser(user), online: isOnline(user.id) });
   }));
+  // Find people by username or by the name they show (like a nickname):
+  // an exact username first, then usernames and names that contain the text.
+  app.get('/api/users/search', auth, wrap(async (req, res) => {
+    const q = String(req.query.q || '').trim().replace(/^@/, '').slice(0, 50);
+    if (q.length < 2) return res.json({ users: [] });
+    const exact = normalizeUsername(q);
+    const like = `%${q.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await db.all(
+      `SELECT * FROM users WHERE id != ? AND (username_key = ? OR username_key LIKE ? ESCAPE '\\' OR LOWER(name) LIKE ? ESCAPE '\\')
+       ORDER BY CASE WHEN username_key = ? THEN 0 WHEN LOWER(name) = ? THEN 1 ELSE 2 END, last_active DESC LIMIT 10`,
+      req.userId, exact?.key || '', like, like, exact?.key || '', q.toLowerCase(),
+    );
+    res.json({ users: rows.map((r) => ({ ...rowToUser(r), online: isOnline(r.id) })) });
+  }));
   app.get('/api/users/:id', auth, wrap(async (req, res) => {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.params.id);
     if (!user) return res.status(404).json({ error: 'Not found' });
@@ -260,6 +274,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     const token = String(req.body?.token || '');
     if (!token) return res.status(400).json({ error: 'No token' });
     await saveToken(req.userId, token, String(req.body?.platform || 'android'));
+    console.log('[push] phone registered for', req.userId);
     res.json({ ok: true });
   }));
   // Website: the key browsers need to subscribe to pop-up notifications.
@@ -278,10 +293,13 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.post('/api/push/test', auth, wrap(async (req, res) => {
     const delay = Math.min(Math.max(Number(req.body?.delaySeconds) || 0, 0), 15) * 1000;
     const status = { androidPush: pushEnabled, devices: await pushDevicesOf(req.userId) };
-    if (!delay) return res.json({ ...status, results: await pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' }) });
-    setTimeout(() => pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body: 'Test notification: it works! ✓' })
-      .then((r) => console.log('[push] test for', req.userId, JSON.stringify(r))), delay);
-    res.json(status);
+    const test = (body, now) => pushTo(req.userId, { kind: 'message', from: 'pingd-test', id: crypto.randomUUID(), title: 'pingd', body, ...(now && { test: '1' }) });
+    // One now, shown even with the app open, so the result (e.g. Firebase
+    // refusing) can be reported; one later, for when the app is in the background.
+    const results = await test('Test notification: it works! ✓', true);
+    if (delay) setTimeout(() => test('Test notification (app in background): it works! ✓').then((r) => console.log('[push] test for', req.userId, JSON.stringify(r))), delay);
+    console.log('[push] test for', req.userId, JSON.stringify(results));
+    res.json({ ...status, results });
   }));
 
   // Signing out stops this phone getting calls and messages for the account.

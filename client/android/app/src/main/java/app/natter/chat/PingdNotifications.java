@@ -134,7 +134,7 @@ public final class PingdNotifications {
         ensureChannels(ctx);
 
         String name = nameOf(d);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         boolean video = "video".equals(d.get("media"));
 
         PendingIntent ring = activityPi(ctx, openApp(ctx, "ring", call, peer));
@@ -163,9 +163,22 @@ public final class PingdNotifications {
                 .setTimeoutAfter(expiresAt - now)
                 .addPerson(caller)
                 .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePi, answer).setIsVideo(video));
-        Notification n = b.build();
-        n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or stopped
-        nm(ctx).notify(TAG_CALL, callId(call), n);
+        Notification n;
+        try {
+            n = b.build();
+            n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or stopped
+            nm(ctx).notify(TAG_CALL, callId(call), n);
+        } catch (RuntimeException e) {
+            // Some Android versions refuse a call-style notification (e.g. when
+            // full-screen permission is off). Ring with a plain one instead.
+            android.util.Log.w("pingd", "Call style refused, using a plain call notification", e);
+            b.setStyle(null)
+                    .addAction(0, "Decline", declinePi)
+                    .addAction(0, "Answer", answer);
+            n = b.build();
+            n.flags |= Notification.FLAG_INSISTENT;
+            nm(ctx).notify(TAG_CALL, callId(call), n);
+        }
     }
 
     static void cancelCall(Context ctx, String call) {
@@ -186,7 +199,7 @@ public final class PingdNotifications {
         cancelCall(ctx, d.get("callId"));
         if (appVisible) return;
         ensureChannels(ctx);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         String name = nameOf(d);
         int count;
         synchronized (missedCounts) {
@@ -210,9 +223,9 @@ public final class PingdNotifications {
     // ---------- Messages ----------
 
     static void showMessage(Context ctx, Map<String, String> d) {
-        if (appVisible) return;
+        if (appVisible && !"1".equals(d.get("test"))) return;
         ensureChannels(ctx);
-        String peer = d.get("from");
+        String peer = d.containsKey("peer") ? d.get("peer") : d.get("from");
         if (peer == null) return;
         String name = nameOf(d);
         String text = d.get("body") == null ? "New message" : d.get("body");

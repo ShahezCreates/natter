@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api, setToken } from './api.js';
-import { useStore, updateProfile, setAvatar, logout } from './store.js';
+import { useStore, updateProfile, setAvatar, logout, registerPushToken } from './store.js';
 import Avatar from './Avatar.jsx';
 import Lightbox from './Lightbox.jsx';
 import Starred from './Starred.jsx';
@@ -8,7 +8,7 @@ import Admin from './Admin.jsx';
 import { squarePhoto } from './photo.js';
 import { THEMES, getTheme, setTheme } from './theme.js';
 import { APP_NAME, APK_URL } from './brand.js';
-import { isNative, localPushStatus } from './native.js';
+import { isNative, localPushStatus, getPushToken, getPushStatus } from './native.js';
 import { notifyPermission } from './notify.js';
 import { Camera, Pencil, Copy, Star, Shield, Logout, Download, Moon, Check, Close, Back } from './Icons.jsx';
 
@@ -187,7 +187,15 @@ function TestNotifications() {
     if (local.native) {
       if (!local.builtWithFirebase) out.push('✗ This copy of the app was built without Firebase. Install the latest pingd.apk.');
       if (local.permission !== 'granted') out.push('✗ Notifications are turned off for pingd. Turn them on in Android Settings → Apps → pingd → Notifications.');
-      if (!local.registered && local.builtWithFirebase && local.permission === 'granted') out.push('✗ This phone has not registered for notifications yet. Close and reopen the app.');
+      const st = local.status;
+      if (st?.step === 'firebase-error') out.push(`✗ Firebase refused this phone: ${st.detail}`);
+      if (st?.step === 'firebase-timeout') out.push('✗ Firebase never answered this phone. Check that Google Play services is installed and up to date, then reopen the app.');
+      if (!local.registered && local.builtWithFirebase && local.permission === 'granted' && !/firebase/.test(st?.step || '')) out.push('✗ This phone has no notification token yet. Close the app fully and reopen it.');
+      // Send this phone's token again right now, so a server that lost it learns it.
+      if (local.registered) {
+        const ok = await registerPushToken(getPushToken());
+        if (!ok) out.push(`✗ The server would not save this phone: ${getPushStatus()?.detail || 'unknown error'}`);
+      }
       if (local.fullScreen === false) out.push('• Full-screen calls are off (Settings → Apps → pingd → allow full screen notifications).');
     } else if (notifyPermission() !== 'granted') {
       out.push('✗ Pop-ups are not turned on in this browser yet. Use "Turn on" in the banner, or allow notifications for this site.');
@@ -197,7 +205,10 @@ function TestNotifications() {
       if (local.native && !s.androidPush) out.push('✗ The server is missing Firebase (FIREBASE_SERVICE_ACCOUNT on Render).');
       const n = local.native ? s.devices.android : s.devices.web;
       out.push(`${n ? '✓' : '✗'} The server knows ${n} ${local.native ? 'phone' : 'browser'}${n === 1 ? '' : 's'} for your account.`);
-      if (n) out.push(`Now ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}. A test notification should arrive in about 8 seconds.`);
+      for (const r of [...(s.results?.android || []), ...(s.results?.web || [])]) {
+        if (!r.ok) out.push(`✗ ${local.native ? 'Firebase' : 'The browser'} refused the test notification: ${r.error}`);
+      }
+      if (n) out.push(`A test notification was sent now. Next ${local.native ? 'press Home (leave the app)' : 'switch to another tab'}: a second one should arrive in about 8 seconds.`);
     } catch (e) {
       out.push(`✗ Could not reach the server: ${e.message}`);
     }

@@ -30,24 +30,40 @@ const PUSH_ENABLED = import.meta.env.VITE_PUSH === '1';
 const PUSH_TOKEN_KEY = 'natter.pushToken';
 export const getPushToken = () => localStorage.getItem(PUSH_TOKEN_KEY);
 
+// Last step reached while setting up push, shown by "Test notifications".
+const PUSH_STATUS_KEY = 'natter.pushStatus';
+export const setPushStatus = (status) => localStorage.setItem(PUSH_STATUS_KEY, JSON.stringify({ ...status, at: Date.now() }));
+export const getPushStatus = () => { try { return JSON.parse(localStorage.getItem(PUSH_STATUS_KEY)); } catch { return null; } };
+
+let pushStarted = false;
 export async function setupPush(registerToken) {
   if (!isNative || !PUSH_ENABLED) return;
+  // A token saved earlier is sent again at every start, in case the server
+  // lost it (new database, account recreated). Cheap and harmless.
+  if (getPushToken()) registerToken(getPushToken());
+  if (pushStarted) return;
+  pushStarted = true;
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');
     let perm = await PushNotifications.checkPermissions();
     if (perm.receive !== 'granted') perm = await PushNotifications.requestPermissions();
-    if (perm.receive !== 'granted') return;
+    if (perm.receive !== 'granted') { setPushStatus({ step: 'permission', detail: perm.receive }); pushStarted = false; return; }
+    let gotToken = false;
     PushNotifications.addListener('registration', ({ value }) => {
+      gotToken = true;
       localStorage.setItem(PUSH_TOKEN_KEY, value);
+      setPushStatus({ step: 'token' });
       registerToken(value);
     });
-    PushNotifications.addListener('registrationError', (e) => console.warn('push registration failed', e));
+    PushNotifications.addListener('registrationError', (e) => setPushStatus({ step: 'firebase-error', detail: e?.error || String(e) }));
     await PushNotifications.register();
+    setTimeout(() => { if (!gotToken && !getPushToken()) setPushStatus({ step: 'firebase-timeout' }); }, 30000);
     askFullScreenOnce();
   } catch (e) {
     // Built without Firebase (google-services.json): the app works, but
     // calls only ring while it is open.
-    console.warn('push unavailable', e);
+    setPushStatus({ step: 'firebase-error', detail: e?.message || String(e) });
+    pushStarted = false;
   }
 }
 
@@ -92,6 +108,6 @@ export async function localPushStatus() {
     permission = (await PushNotifications.checkPermissions()).receive;
   } catch {}
   const fullScreen = await Pingd?.fullScreenStatus().then((r) => r.allowed).catch(() => null);
-  return { native: true, builtWithFirebase: PUSH_ENABLED, permission, registered: !!getPushToken(), fullScreen };
+  return { native: true, builtWithFirebase: PUSH_ENABLED, permission, registered: !!getPushToken(), fullScreen, status: getPushStatus() };
 }
 export const openNotificationSettings = () => quiet(Pingd?.openFullScreenSettings());
