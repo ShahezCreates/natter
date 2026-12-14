@@ -53,6 +53,9 @@ test('closed app gets a ringing push for calls and a push for messages', async (
 
   assert.equal(sent.length, 3);
   for (const m of sent) { assert.equal(m.android.priority, 'HIGH'); assert.equal(m.notification, undefined); assert.equal(m.android.notification, undefined); }
+  // Firebase refuses messages with reserved data keys ("from", "message_type", google.*, gcm.*).
+  for (const m of sent) for (const k of Object.keys(m.data)) assert.ok(!/^(from|message_type|notification|google\.|gcm\.)/.test(k), `reserved FCM key ${k}`);
+  assert.equal(sent[0].data.peer, a.user.id);
   assert.equal(sent[0].data.kind, 'message');
   assert.equal(sent[0].data.body, 'you there?');
   assert.equal(sent[1].data.kind, 'call');
