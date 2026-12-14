@@ -423,6 +423,9 @@ button.setting:hover, a.setting:hover { border-color: var(--edge); box-shadow: v
 .msg-actions button { display: inline-flex; align-items: center; gap: 5px; border: 2px solid var(--edge); background: var(--panel); border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow-sm); }
 .msg-actions button:hover { background: var(--lime); color: var(--ink); }
 .msg-actions button:active { transform: translate(2px, 2px); box-shadow: none; }
+.msg-actions .primary { background: var(--lime); color: var(--ink); border-color: var(--ink); }
+/* Long-press opens the message menu on phones instead of selecting text (Copy is in the menu). */
+@media (pointer: coarse) { .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 .msg-actions .danger { color: var(--red); } .msg-actions .danger:hover { background: var(--red); color: #fff; }
 .quote { display: flex; flex-direction: column; border-left: 4px solid var(--lilac); background: #00000010; border-radius: 8px; padding: 5px 9px; margin-bottom: 5px; font-size: 13px; position: relative; }
 .msg.mine .quote { background: #17151f14; border-left-color: var(--ink); }

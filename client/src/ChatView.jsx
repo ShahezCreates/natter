@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, Fragment } from 'react';
-import { useStore, openChat, sendMessage, sendTyping, deleteMessage, retryMessage, previewOf, react, canEdit, editMessage, toggleStar, forwardMessage } from './store.js';
+import { useStore, openChat, sendMessage, sendTyping, deleteMessage, retryMessage, previewOf, react, canEdit, editMessage, lastEditable, toggleStar, forwardMessage } from './store.js';
 import ContactInfo from './ContactInfo.jsx';
 import { useLocalFile } from './files.js';
 import { VoiceRecorder, VoicePlayer } from './Voice.jsx';
@@ -125,7 +125,7 @@ export default function ChatView() {
         <div className="upload" key={u.key}>Sending {u.name}… <progress value={u.progress} max="1" /></div>
       ))}
       <Composer peer={peer} onFiles={sendFiles} replyTo={replyTo} clearReply={() => setReplyTo(null)} peerName={displayName(peer)} myId={me.id}
-        editing={editing} clearEdit={() => setEditing(null)} />
+        editing={editing} clearEdit={() => setEditing(null)} startEdit={(m) => { setEditing(m); setReplyTo(null); setSelected(null); }} />
       {forwarding && <ForwardPicker m={forwarding} onClose={() => setForwarding(null)} />}
       {info && <ContactInfo user={peer} onClose={() => setInfo(false)} onCall={call} onSearch={() => { setInfo(false); setSearch(''); }} />}
     </main>
@@ -212,6 +212,12 @@ function Message({ m, mine, myId, onCallBack, selected, onSelect, onReply, onEdi
     return <div className={`msg deleted ${mine ? 'mine' : ''}`}><p>🚫 {mine ? 'You deleted this message' : 'This message was deleted'}</p><span className="msg-foot">{clock(m.createdAt)}</span></div>;
   }
   const sent = !m.pending && !m.failed;
+  // Long-press on a phone, or right-click on a computer, opens the same menu as a tap.
+  const openMenu = (e) => {
+    if (e.target.closest('a,video,audio,.voice')) return;
+    e.preventDefault();
+    if (!selected) onSelect();
+  };
   const actions = selected && !m.pending && (
     <div className={`msg-tools ${mine ? 'mine' : ''}`} onClick={(e) => e.stopPropagation()}>
       {sent && (
@@ -222,11 +228,11 @@ function Message({ m, mine, myId, onCallBack, selected, onSelect, onReply, onEdi
         </div>
       )}
       <div className="msg-actions">
+        {canEdit(m) && <button className="primary" onClick={onEdit}><Pencil size={16} /> Edit</button>}
         {sent && <button onClick={onReply}><Reply size={16} /> Reply</button>}
         {m.type === 'text' && <button onClick={() => { navigator.clipboard?.writeText(m.body); onSelect(); }}><Copy size={16} /> Copy</button>}
         <button onClick={() => { toggleStar(m); onSelect(); }}><Star size={16} filled={m.starred} /> {m.starred ? 'Unstar' : 'Star'}</button>
         {sent && <button onClick={onForward}><Forward size={16} /> Forward</button>}
-        {canEdit(m) && <button onClick={onEdit}><Pencil size={16} /> Edit</button>}
         {mine && m.failed && <button onClick={() => { retryMessage(m); onSelect(); }}>↻ Retry</button>}
         {mine && <button className="danger" onClick={() => { if (confirm('Delete this message for everyone?')) deleteMessage(m); onSelect(); }}><Trash size={16} /> Delete</button>}
       </div>
@@ -243,11 +249,11 @@ function Message({ m, mine, myId, onCallBack, selected, onSelect, onReply, onEdi
   const hasReactions = Object.values(m.reactions || {}).some(Boolean);
 
   if (m.type === 'sticker') {
-    return <><div id={`msg-${m.id}`} className={`msg sticker ${mine ? 'mine' : ''} ${hasReactions ? 'reacted' : ''}`} onClick={onSelect}>{forwarded}{quote}<img src={stickerSrc(meta)} alt="Sticker" />{footer}<Reactions m={m} myId={myId} /></div>{actions}</>;
+    return <><div id={`msg-${m.id}`} className={`msg sticker ${mine ? 'mine' : ''} ${hasReactions ? 'reacted' : ''}`} onClick={onSelect} onContextMenu={openMenu}>{forwarded}{quote}<img src={stickerSrc(meta)} alt="Sticker" />{footer}<Reactions m={m} myId={myId} /></div>{actions}</>;
   }
   return (
     <>
-    <div id={`msg-${m.id}`} className={`msg ${mine ? 'mine' : ''} ${m.type} ${selected ? 'selected' : ''} ${hasReactions ? 'reacted' : ''}`} onClick={(e) => { if (!e.target.closest('a,video,audio,button,.voice')) onSelect(); }}>
+    <div id={`msg-${m.id}`} className={`msg ${mine ? 'mine' : ''} ${m.type} ${selected ? 'selected' : ''} ${hasReactions ? 'reacted' : ''}`} onClick={(e) => { if (!e.target.closest('a,video,audio,button,.voice')) onSelect(); }} onContextMenu={openMenu}>
       {forwarded}
       {quote}
       {meta.fileId && <LocalMedia m={m} />}
@@ -260,7 +266,7 @@ function Message({ m, mine, myId, onCallBack, selected, onSelect, onReply, onEdi
   );
 }
 
-function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId, editing, clearEdit }) {
+function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId, editing, clearEdit, startEdit }) {
   const [text, setText] = useState('');
   const [recording, setRecording] = useState(false);
   const [panel, setPanel] = useState(null); // 'emoji' | pack id | 'mine'
@@ -278,14 +284,17 @@ function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId, editing,
     setTimeout(() => input.current?.focus(), 0);
   }, [editing]);
   const cancelEdit = () => { clearEdit(); setText(''); };
+  // An edit that could not be saved goes back in the box, so the text is not lost.
+  const onEditAgain = (m, body) => { startEdit(m); setTimeout(() => setText(body), 0); };
 
   function submit(e) {
     e?.preventDefault();
     const body = text.trim();
     if (!body) return;
     if (editing) {
-      editMessage(editing, body).catch((err) => alert(err.message));
+      const m = editing;
       cancelEdit();
+      editMessage(m, body).catch((err) => { alert(err.message); onEditAgain(m, body); });
       return;
     }
     sendMessage(peer.id, { type: 'text', body, replyTo });
@@ -346,6 +355,10 @@ function Composer({ peer, onFiles, replyTo, clearReply, peerName, myId, editing,
           onChange={(e) => { setText(e.target.value); sendTyping(peer.id); }}
           onKeyDown={(e) => {
             if (e.key === 'Escape' && editing) cancelEdit();
+            if (e.key === 'ArrowUp' && !text && !editing) {
+              const last = lastEditable(peer.id);
+              if (last) { e.preventDefault(); startEdit(last); }
+            }
             if (e.key === 'Enter' && !e.shiftKey && !/Mobi/.test(navigator.userAgent)) { e.preventDefault(); submit(); }
           }}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); onFiles(files); } }}

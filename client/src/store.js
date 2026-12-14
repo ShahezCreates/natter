@@ -88,10 +88,23 @@ async function ensureContact(id, fresh = false) {
 }
 
 // ----- receiving -----
+// Edits whose message has not been saved on this device yet (they can arrive
+// a moment before it). Applied when the message lands.
+const earlyEdits = new Map();
+
 async function receive(m) {
   const mine = m.from === state.me.id;
   const existing = (state.messages[peerOf(m)] || []).find((x) => x.id === m.id);
-  const saved = await saveMessage(existing ? { ...m, deliveredAt: existing.deliveredAt, readAt: existing.readAt } : m);
+  // A re-sent copy must not undo an edit or a delete that already landed here.
+  const kept = existing && (existing.type === 'deleted'
+    ? { type: 'deleted', body: '', meta: null }
+    : existing.editedAt ? { body: existing.body, editedAt: existing.editedAt } : {});
+  let next = existing ? { ...m, ...kept, deliveredAt: existing.deliveredAt, readAt: existing.readAt } : m;
+  // An edit that arrived a moment before its message is applied now.
+  const early = earlyEdits.get(m.id);
+  if (early && early.from === m.from && next.type === 'text' && !(next.editedAt >= early.editedAt)) next = { ...next, body: early.body, editedAt: early.editedAt };
+  earlyEdits.delete(m.id);
+  const saved = await saveMessage(next);
   // Files I sent from another device are downloaded here too.
   if (m.meta?.fileId && (!mine || !(await db.get('files', m.meta.fileId).catch(() => null)))) downloadFile(saved);
   return { saved, mine };
@@ -123,7 +136,13 @@ async function applyEvent(event, payload) {
   if (event === 'message:update' && payload.type === 'edited') {
     const peer = payload.from === state.me.id ? payload.to : payload.from;
     const target = (state.messages[peer] || []).find((m) => m.id === payload.id);
-    if (!target || target.from !== payload.from || target.type !== 'text') return null; // only the sender can edit
+    if (!target) {
+      if (earlyEdits.size > 500) earlyEdits.clear();
+      earlyEdits.set(payload.id, payload);
+      return null;
+    }
+    if (target.from !== payload.from || target.type !== 'text') return null; // only the sender can edit
+    if (target.editedAt && target.editedAt > payload.editedAt) return null; // an older edit arriving late
     return patchMessages(peer, [payload.id], (m) => ({ ...m, body: payload.body, editedAt: payload.editedAt }));
   }
   if (event === 'message:update' && payload.type === 'deleted') {
@@ -335,12 +354,21 @@ export function react(m, emoji) {
   return patchMessages(m.peer, [m.id], (x) => withReaction(x, state.me.id, next));
 }
 
-export const EDIT_WINDOW_MS = 15 * 60 * 1000;
-export const canEdit = (m) => m.type === 'text' && m.from === state.me?.id && !m.pending && !m.failed && Date.now() - m.createdAt < EDIT_WINDOW_MS;
+// Any text message you sent can be edited, at any time. The other person sees
+// the new text with an "edited" label.
+export const canEdit = (m) => m?.type === 'text' && m.from === state.me?.id && !m.pending && !m.failed;
+
+// The last message I can edit in a chat (Up arrow in an empty box edits it).
+export function lastEditable(peer) {
+  const list = state.messages[peer] || [];
+  for (let i = list.length - 1; i >= 0; i--) if (canEdit(list[i])) return list[i];
+  return null;
+}
 
 export async function editMessage(m, body) {
   const text = body.trim();
   if (!text || text === m.body) return;
+  if (!socket?.connected) throw new Error("You're offline. Try again when you're connected.");
   const res = await new Promise((resolve) => {
     socket.timeout(10000).emit('message:edit', { id: m.id, to: m.to, body: text }, (err, r) => resolve(err ? { error: 'offline' } : r));
   });
