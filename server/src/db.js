@@ -122,6 +122,12 @@ async function postgresBackend(url) {
 
 export const db = process.env.DATABASE_URL ? await postgresBackend(process.env.DATABASE_URL) : await sqliteBackend();
 console.log(`[db] using ${db.kind}`);
+// Hosts like Render wipe the server's disk on every deploy and restart, so a
+// SQLite file there loses every account. Say so loudly.
+export const dbWarning = db.kind === 'sqlite' && (process.env.RENDER || process.env.NODE_ENV === 'production')
+  ? 'DATABASE_URL is not set, so accounts are kept in a file that this host deletes on every deploy or restart. Set DATABASE_URL to your Supabase connection string.'
+  : null;
+if (dbWarning) console.error(`[db] WARNING: ${dbWarning}`);
 
 export const chatIdFor = (a, b) => [a, b].sort().join(':');
 

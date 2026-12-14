@@ -63,6 +63,7 @@ export default function Admin({ me, onClose }) {
           <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
         </header>
         {error && <p className="error">{error}</p>}
+        {data?.dbWarning && <p className="error">⚠ {data.dbWarning}</p>}
         {note && <p className="admin-note">{note}</p>}
         {form && (
           <form className="admin-form" onSubmit={create}>
