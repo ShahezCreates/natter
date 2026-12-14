@@ -270,6 +270,7 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
     const token = String(req.body?.token || '');
     if (!token) return res.status(400).json({ error: 'No token' });
     await saveToken(req.userId, token, String(req.body?.platform || 'android'));
+    console.log('[push] phone registered for', req.userId);
     res.json({ ok: true });
   }));
   // Website: the key browsers need to subscribe to pop-up notifications.
