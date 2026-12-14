@@ -11,7 +11,7 @@ import {
   normalizeUsername, validPassword, USERNAME_RULES, PASSWORD_RULES, hashPassword, verifyPassword, burnTime,
   createLimiter, isReserved, createAccount, deleteAccount, touch, forgetTouch, inactiveCutoff,
 } from './accounts.js';
-import { iceServersFor, turnSource } from './turn.js';
+import { iceServersFor, turnSource, checkTurn } from './turn.js';
 import { saveToken, dropToken, webPushKey, pushTo, pushEnabled, devicesOf as pushDevicesOf } from './push.js';
 import { relayDir, registerFile, getFile, dropFile } from './relay.js';
 import { cleanDeviceId, devicesOf } from './devices.js';
@@ -67,7 +67,11 @@ export function createApp({ isOnline = () => false, onFileCollected = () => {}, 
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, turn: turnSource(), androidPush: pushEnabled }));
+  app.get('/api/health', async (req, res) => {
+    // ?check also fetches relay credentials, to show whether the relay keys work.
+    const turn = 'check' in req.query ? await checkTurn().catch((e) => ({ error: e.message })) : turnSource();
+    res.json({ ok: true, turn, androidPush: pushEnabled });
+  });
 
   // ---- Accounts: username + password ----
   // Wrong passwords: 8 tries per username from one address, 40 tries in all

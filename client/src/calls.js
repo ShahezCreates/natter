@@ -153,11 +153,40 @@ class CallManager {
   }
 
   // The call could not connect: end it on both sides and say so.
-  fail(callId) {
-    if (!this.calls.has(callId)) return;
+  async fail(callId) {
+    const call = this.calls.get(callId);
+    if (!call || call.failing) return;
+    call.failing = true;
+    const details = await this.diagnose(call).catch(() => '');
+    if (this.calls.get(callId) !== call) return; // ended meanwhile
     this.socket.emit('call:end', { callId });
     this.cleanup(callId, 'failed');
-    alert("Couldn't connect the call. Check your internet connection and try again.");
+    console.warn('call failed', details);
+    alert(`Couldn't connect the call. Check your internet connection and try again.\n\n${details}`);
+  }
+
+  // A one-line summary of why a call didn't connect, for a screenshot:
+  // which relays were offered, which network paths each side found, and
+  // how far the connection got.
+  async diagnose(call) {
+    const pc = call.pc;
+    const ice = this.iceServers || [];
+    const turnUrls = ice.filter((s) => s.username).flatMap((s) => [].concat(s.urls));
+    const host = (u) => (u.match(/^turns?:([^:?]+)/) || [])[1] || '?';
+    const parts = [`relays: ${[...new Set(turnUrls.map(host))].join(',') || 'none'}`];
+    if (!pc) return parts.concat('no connection made').join(' · ');
+    const local = {}, remote = {};
+    let pairs = 0;
+    const stats = await pc.getStats();
+    stats.forEach((r) => {
+      if (r.type === 'local-candidate') local[r.candidateType] = (local[r.candidateType] || 0) + 1;
+      if (r.type === 'remote-candidate') remote[r.candidateType] = (remote[r.candidateType] || 0) + 1;
+      if (r.type === 'candidate-pair') pairs++;
+    });
+    const fmt = (o) => Object.entries(o).map(([k, v]) => `${k}${v}`).join(',') || 'none';
+    parts.push(`mine: ${fmt(local)}`, `theirs: ${fmt(remote)}`, `pairs: ${pairs}`,
+      `ice: ${pc.iceConnectionState}/${pc.iceGatheringState}`, `sdp: ${pc.signalingState}${pc.remoteDescription ? '' : ' (no answer)'}`);
+    return parts.join(' · ');
   }
 
   // ----- incoming -----

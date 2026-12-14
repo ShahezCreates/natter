@@ -69,3 +69,20 @@ test('ExpressTURN is offered alongside a keyed provider', async () => {
   assert.ok(servers.some((s) => s.username === 'eu'));
   assert.ok(!servers.some((s) => [].concat(s.urls).some((u) => u.includes('openrelay'))));
 });
+
+test('health check reports why a relay key fails', async () => {
+  const { checkTurn } = await import('../src/turn.js');
+  _resetTurnCache();
+  cfStatus = 401;
+  globalThis.fetch = async (url, opts) => (String(url).includes('metered') ? new Response('no', { status: 403 }) : okFetch(url, opts));
+  const r = await checkTurn();
+  assert.equal(r.using, null);
+  assert.match(r.error, /cloudflare: HTTP 401; metered: HTTP 403/);
+  cfStatus = 201;
+  globalThis.fetch = okFetch;
+  _resetTurnCache();
+  const ok = await checkTurn();
+  assert.equal(ok.using, 'cloudflare');
+  assert.equal(ok.error, null);
+  assert.ok(ok.relays.includes('turn.cloudflare.com'));
+});
