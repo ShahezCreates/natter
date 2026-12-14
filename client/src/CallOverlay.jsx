@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCalls } from './calls.js';
 import Avatar from './Avatar.jsx';
 import { displayName, duration } from './util.js';
@@ -6,16 +6,55 @@ import { Phone, Video, VideoOff, Mic, MicOff, Hangup, Flip, Swap, Pause } from '
 
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-function Media({ stream, muted, mirror, className, kind = 'video' }) {
+function Media({ stream, muted, mirror, className, kind = 'video', style, onSize }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream || null;
   }, [stream]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !onSize) return;
+    const report = () => el.videoWidth && onSize(el.videoWidth, el.videoHeight);
+    el.addEventListener('loadedmetadata', report);
+    el.addEventListener('resize', report); // the other phone rotated or switched camera
+    report();
+    return () => { el.removeEventListener('loadedmetadata', report); el.removeEventListener('resize', report); };
+  }, [onSize]);
   useEffect(() => { if (ref.current) ref.current.muted = !!muted; }, [muted]);
   const Tag = kind;
   // A blank poster stops Android's grey play-button placeholder before the first frame.
   const poster = kind === 'video' ? BLANK : undefined;
-  return <Tag ref={ref} autoPlay playsInline muted={muted} poster={poster} className={`${className || ''} ${mirror ? 'mirror' : ''}`} />;
+  return <Tag ref={ref} autoPlay playsInline muted={muted} poster={poster} style={style} className={`${className || ''} ${mirror ? 'mirror' : ''}`} />;
+}
+
+// The other person's video, shown like WhatsApp: it fills the screen when its
+// shape matches (portrait on a phone, landscape on a laptop); otherwise the
+// whole picture is shown, over a blurred copy of itself, instead of being
+// cropped and blown up.
+// My own picture in the corner, in the shape my camera actually sends
+// (landscape on a laptop, portrait on a phone), so it isn't cropped.
+function LocalVideo({ stream, mirror }) {
+  const [ratio, setRatio] = useState(null);
+  const onSize = useCallback((w, h) => setRatio(`${w} / ${h}`), []);
+  return <Media className="local-video" stream={stream} muted mirror={mirror} onSize={onSize} style={ratio ? { aspectRatio: ratio } : undefined} />;
+}
+
+function RemoteVideo({ stream }) {
+  const [size, setSize] = useState(null);
+  const [screen, setScreen] = useState(() => [window.innerWidth, window.innerHeight]);
+  useEffect(() => {
+    const onResize = () => setScreen([window.innerWidth, window.innerHeight]);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const onSize = useCallback((w, h) => setSize((s) => (s && s[0] === w && s[1] === h ? s : [w, h])), []);
+  const fit = size && (size[0] >= size[1]) !== (screen[0] >= screen[1]) ? 'contain' : 'cover';
+  return (
+    <div className={`remote-stage ${fit}`}>
+      {fit === 'contain' && <Media className="remote-backdrop" stream={stream} muted />}
+      <Media className="remote-video" stream={stream} muted onSize={onSize} style={{ objectFit: fit }} />
+    </div>
+  );
 }
 
 function useTick() {
@@ -103,7 +142,7 @@ export default function CallOverlay() {
     <div className={`call-screen ${c.media === 'video' ? 'video' : 'voice'}`}>
       {audio}
       {remoteVideo && !c.heldByMe ? (
-        <Media className="remote-video" stream={c.remoteStream} muted />
+        <RemoteVideo stream={c.remoteStream} />
       ) : (
         <div className="call-peer">
           <Avatar user={c.peer} size={120} />
@@ -118,7 +157,7 @@ export default function CallOverlay() {
           {c.status === 'active' && c.quality && <span className={`quality ${c.quality}`} title={c.relay ? 'Connected through relay server' : 'Direct connection'}>{c.quality === 'good' ? 'HD' : c.quality === 'fair' ? 'Weak network' : 'Poor network'}</span>}
         </div>
       </div>
-      {localVideo && !c.cameraOff && <Media className="local-video" stream={c.localStream} muted mirror={c.facing === 'user'} />}
+      {localVideo && !c.cameraOff && <LocalVideo stream={c.localStream} mirror={c.facing === 'user'} />}
 
       <div className="call-stack">
         {waitingBanners}
