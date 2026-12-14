@@ -492,7 +492,10 @@ button.setting:hover, a.setting:hover { border-color: var(--edge); box-shadow: v
 .call-status { font-size: 15px; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-family: var(--mono); padding: 6px 12px; border-radius: 10px; background: #ffffff10; border: 1px solid #ffffff1f; }
 .quality { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-weight: 800; color: var(--ink); } .quality.good { background: var(--lime); } .quality.fair { background: #fde047; } .quality.poor { background: var(--red); color: #fff; }
 .remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-.local-video { position: absolute; right: 16px; bottom: 150px; width: min(28vw, 180px); aspect-ratio: 3/4; object-fit: cover; border-radius: 18px; border: 3px solid var(--lime); z-index: 3; background: #000; box-shadow: 5px 5px 0 #000; }
+.remote-stage { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.remote-stage .remote-video { background: transparent; transition: object-fit .2s; }
+.remote-backdrop { position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(32px) brightness(.5) saturate(1.2); pointer-events: none; }
+.local-video { position: absolute; right: 16px; bottom: 150px; width: min(28vw, 180px); max-height: 32vh; aspect-ratio: 3/4; object-fit: cover; border-radius: 18px; border: 3px solid var(--lime); z-index: 3; background: #000; box-shadow: 5px 5px 0 #000; }
 .mirror { transform: scaleX(-1); }
 .call-actions { display: flex; gap: 14px; z-index: 3; margin-top: auto; padding: 12px; border-radius: 28px; background: #ffffff0d; border: 1px solid #ffffff1c; backdrop-filter: blur(12px); animation: dock .5s var(--spring) .1s both; }
 @keyframes dock { from { transform: translateY(30px); opacity: 0; } }

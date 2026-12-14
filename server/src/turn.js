@@ -27,6 +27,7 @@ const OPEN_RELAY = {
 
 const TTL = 24 * 3600;
 let cache = null; // { servers, source, until }
+let lastError = null; // why the last keyed provider failed
 
 // Time-limited credentials (the "TURN REST API" scheme of coturn's
 // `use-auth-secret`). They expire, so they are safe to hand to clients.
@@ -88,16 +89,20 @@ async function keyedServers() {
   const providers = [];
   if (config.turn.cloudflare.keyId && config.turn.cloudflare.token) providers.push(['cloudflare', cloudflare]);
   if (config.turn.metered.app && config.turn.metered.apiKey) providers.push(['metered', metered]);
+  const errors = [];
   for (const [source, get] of providers) {
     try {
       const servers = clean(await get());
       if (servers.some((s) => s.username && s.credential)) {
         // Refresh well before the credentials expire.
         cache = { servers, source, until: Date.now() + (TTL / 2) * 1000 };
+        lastError = null;
         return cache;
       }
       throw new Error('no TURN servers in the reply');
     } catch (e) {
+      errors.push(`${source}: ${e.message}`);
+      lastError = errors.join('; ');
       console.warn(`[turn] ${source} failed: ${e.message}`);
     }
   }
@@ -122,4 +127,16 @@ export async function iceServersFor(userId) {
   return servers;
 }
 
-export function _resetTurnCache() { cache = null; }
+// For /api/health?check: fetch relay credentials now and say whether it worked.
+export async function checkTurn() {
+  const servers = await iceServersFor('health-check');
+  const turn = servers.filter((s) => s.username);
+  return {
+    source: turnSource(),
+    using: cache && cache.until > Date.now() ? cache.source : null,
+    error: lastError,
+    relays: [...new Set(turn.flatMap((s) => [].concat(s.urls)).map((u) => (u.match(/^turns?:([^:?]+)/) || [])[1]))],
+  };
+}
+
+export function _resetTurnCache() { cache = null; lastError = null; }
