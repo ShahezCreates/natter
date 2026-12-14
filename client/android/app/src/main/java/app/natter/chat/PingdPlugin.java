@@ -91,7 +91,7 @@ public class PingdPlugin extends Plugin {
                 out.put("apkBuild", apkBuild());
                 call.resolve(out);
             } catch (Exception e) {
-                call.reject("Couldn't check for updates", e);
+                call.reject(String.valueOf(e.getMessage()), e);
             }
         }).start();
     }

@@ -10,6 +10,8 @@ import { THEMES, getTheme, setTheme } from './theme.js';
 import { APP_NAME, APK_URL } from './brand.js';
 import { isNative, localPushStatus, getPushToken, getPushStatus } from './native.js';
 import { notifyPermission } from './notify.js';
+import { UpdateRow } from './UpdateBanner.jsx';
+import { canUpdate } from './update.js';
 import { Camera, Pencil, Copy, Star, Shield, Logout, Download, Moon, Check, Close, Back } from './Icons.jsx';
 
 const ABOUT_IDEAS = ['Available', 'Busy', 'At school', 'At work', 'In a meeting', 'Sleeping 😴', 'Battery about to die 🔋', 'Only urgent calls'];
@@ -71,6 +73,7 @@ export default function ProfileTab() {
       )}
       <PasswordChange />
       <TestNotifications />
+      {canUpdate && <UpdateRow />}
       {!isNative && (
         <a className="setting tappable" href={APK_URL} download="pingd.apk" rel="noopener">
           <span className="setting-label"><Download size={18} /> Get the Android app</span><span className="chev">›</span>
